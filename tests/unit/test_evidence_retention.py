@@ -85,6 +85,31 @@ def test_separate_required_substances_are_restored_once_with_snippet_fallback():
     assert len(selected.metadata["required_concept_retention"]["restored"]) == 2
 
 
+def test_retains_measured_pure_solvent_conductivity_and_uptake_table():
+    lead = preferred()
+    measured = chunk(
+        3, "Table 2 Ionic conductivities of Li+-form N117. Solvent type Weight uptake, ω (%) "
+        "Thickness increase (%) Ionic conductivity (S/cm) at 23 °C. Solv 12 10 1.2 × 10−4",
+    )
+    mixture = chunk(4, measured.full_text.replace("Solvent type", "Solvent mixture"))
+    heading_only = chunk(5, measured.full_text.split(" Solv 12")[0])
+    selected = select_answer_evidence("Li-Nafion conductivity in plasticizer and mass uptake in pure solvents",
+                                      [lead, mixture, heading_only, measured])
+    assert selected.results == [measured, lead]
+    assert selected.results[0] is measured
+
+
+def test_retains_conductivity_as_a_function_of_salt_concentration():
+    lead = preferred()
+    measured = chunk(3, "Li-N117. Figure 5. Membrane conductivity as a function of LiPF₆ concentration.",
+                     source_type="result")
+    misleading = chunk(4, "Li-N117. Figure 6. Membrane conductivity as a function of temperature.",
+                       title=measured.full_text, snippet=measured.full_text)
+    query = "Li-Nafion conductivity in plasticizer with addition of LiPF₆ salt"
+    assert select_answer_evidence(query, [lead, misleading, measured]).results == [measured, lead]
+    assert select_answer_evidence(QUERY, [lead, measured]).results == [lead]
+
+
 def test_answer_service_passes_restored_source_to_provider_and_keeps_citation(monkeypatch):
     lead = preferred()
     needed = chunk(3, "Diglyme appears in this table continuation.", snippet="Table continuation", page_start=109, page_end=111)

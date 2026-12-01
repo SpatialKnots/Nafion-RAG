@@ -72,6 +72,12 @@ def _json(raw: bytes | str) -> Any:
     return json.loads(raw, object_pairs_hook=_unique_object, parse_constant=_reject_constant)
 
 
+class GigaChatCompletionError(GenerationOutputError):
+    def __init__(self, finish_reason: str | None, message: str) -> None:
+        super().__init__(message)
+        self.finish_reason = finish_reason
+
+
 class _NoRedirect(HTTPRedirectHandler):
     def redirect_request(self, req: Request, fp: object, code: int, msg: str, headers: object, newurl: str) -> None:
         raise HTTPError(req.full_url, code, "GigaChat redirects are forbidden", Message(), None)
@@ -172,6 +178,15 @@ class GigaChatAnswerProvider:
             "If only related context is available instead of the requested answer, return answerable=false with claims=[]. "
             "When the question asks for a method or criterion itself, a directly supported qualitative answer is allowed."
         )
+        if any(item.retrieval_method == "article_discovery" for item in evidence):
+            answerability_instruction += (
+                " For a publication-list question, assess each supplied work separately against what the question asks for. "
+                "When the question asks for mentions, include each work whose excerpt mentions the subject, even if the work "
+                "reports no measurements about it. When the question asks for reported data, require data for the requested "
+                "material, property and conditions in that work; a mention or reference to another work is insufficient. "
+                "Use one claim per qualifying work and cite its own excerpt. Label a dissertation as a dissertation. "
+                "Do not present the list as exhaustive."
+            )
         citation_instruction = (
             "Allowed citation_ids values (exact strings): "
             + json.dumps(list(dict.fromkeys(item.citation_id for item in evidence)), ensure_ascii=False)
@@ -214,16 +229,7 @@ class GigaChatAnswerProvider:
             reply_schema["$defs"]["_Claim"]["properties"]["citation_ids"].update(minItems=1, maxItems=1)
         reply_schema["$defs"]["_Claim"]["properties"]["citation_ids"]["items"]["enum"] = list(
             dict.fromkeys(item.citation_id for item in evidence))
-        # Obtain a fresh token per generation. No persisted token, retry or alternate provider.
-        auth = self._post(AUTH_URL, urlencode({"scope": self.scope}).encode("ascii"),
-                          "Basic " + self.credentials, oauth=True)
-        try:
-            envelope = _json(auth)
-        except (ValueError, UnicodeError):
-            raise GenerationUnavailableError("GigaChat OAuth response is not valid JSON") from None
-        token = envelope.get("access_token") if isinstance(envelope, dict) else None
-        if not isinstance(token, str) or not token or any(char.isspace() for char in token):
-            raise GenerationUnavailableError("GigaChat OAuth response lacks a valid access token")
+        token = self.access_token()
         payload = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -248,15 +254,40 @@ class GigaChatAnswerProvider:
             validate_answer_fidelity(result.claims, fidelity)
         return result
 
-    def _parse_response(self, payload: Any, *, preserve_text: bool = False) -> ProviderResult:
+    def access_token(self) -> str:
+        # Obtain a fresh token per generation. No persisted token, retry or alternate provider.
+        auth = self._post(AUTH_URL, urlencode({"scope": self.scope}).encode("ascii"),
+                          "Basic " + self.credentials, oauth=True)
+        try:
+            envelope = _json(auth)
+        except (ValueError, UnicodeError):
+            raise GenerationUnavailableError("GigaChat OAuth response is not valid JSON") from None
+        token = envelope.get("access_token") if isinstance(envelope, dict) else None
+        if not isinstance(token, str) or not token or any(char.isspace() for char in token):
+            raise GenerationUnavailableError("GigaChat OAuth response lacks a valid access token")
+        return token
+
+    @staticmethod
+    def assistant_content(payload: Any) -> str:
         if not isinstance(payload, dict):
             raise GenerationOutputError("GigaChat response root must be an object")
         choices = payload.get("choices")
         if not isinstance(choices, list) or len(choices) != 1 or not isinstance(choices[0], dict):
             raise GenerationOutputError("GigaChat response must contain exactly one choice")
         choice = choices[0]
-        if choice.get("finish_reason") != "stop":
-            raise GenerationOutputError("GigaChat response is incomplete or filtered; expected finish_reason=stop")
+        finish_reason = choice.get("finish_reason")
+        if finish_reason != "stop":
+            reasons = {
+                "blacklist": "Запрос отклонён тематическим фильтром GigaChat (finish_reason=blacklist).",
+                "length": "Ответ GigaChat оборвался при достижении лимита токенов (finish_reason=length).",
+                "function_call": "GigaChat вернул вызов функции вместо текста (finish_reason=function_call).",
+                "error": "GigaChat завершил генерацию с ошибкой (finish_reason=error).",
+            }
+            message = reasons.get(finish_reason) if isinstance(finish_reason, str) else None
+            raise GigaChatCompletionError(
+                finish_reason if isinstance(finish_reason, str) else None,
+                message or "GigaChat вернул неизвестный или отсутствующий finish_reason.",
+            )
         message = choice.get("message")
         if (not isinstance(message, dict) or message.get("role") != "assistant" or message.get("refusal")
                 or message.get("function_call") or message.get("tool_calls")):
@@ -264,6 +295,10 @@ class GigaChatAnswerProvider:
         content = message.get("content")
         if not isinstance(content, str) or not content.strip():
             raise GenerationOutputError("GigaChat response lacks message.content")
+        return content
+
+    def _parse_response(self, payload: Any, *, preserve_text: bool = False) -> ProviderResult:
+        content = self.assistant_content(payload)
         try:
             generated = _Answer.model_validate(_json(content))
         except (ValueError, UnicodeError, ValidationError):

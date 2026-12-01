@@ -1,0 +1,40 @@
+{
+  "basis": [
+    "scripts/graphrag_scientific_replay_20261126.py",
+    "scripts/graphrag_local_profiles_20261126.py"
+  ],
+  "cases": {
+    "S1_range_method": {
+      "english": "What ranges of conductivity and measurement temperatures do Sanginov et al. report for lithiated Nafion-115 in EC/SL with 40 wt.% sulfolane? How was membrane conductivity measured?",
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Какой диапазон проводимости и температур измерения сообщают Sanginov и соавторы для литиированного Nafion-115 в EC/SL с 40 мас.% сульфолана? Как измеряли проводимость мембран?"
+    },
+    "S2_endpoints": {
+      "english": "Which temperature corresponds to each end of the conductivity range of lithiated Nafion-115 in EC/SL with 40 wt.% sulfolane in Sanginov's paper?",
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Какой температуре соответствует каждый предел диапазона проводимости литиированного Nafion-115 в EC/SL с 40 мас.% сульфолана в работе Sanginov?"
+    },
+    "S3_pure_ec": {
+      "english": "Does the paragraph about the conductivity of lithiated Nafion-115 in EC/SL with 40 wt.% sulfolane in Sanginov's paper establish the same values for pure EC?",
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Подтверждает ли абзац о проводимости литиированного Nafion-115 в EC/SL с 40 мас.% сульфолана в работе Sanginov те же значения для чистого EC?"
+    },
+    "S4_hold_temperature": {
+      "english": "Do the Nafion-115 conductivity paragraph and measurement description in Sanginov's paper establish that −40 °C and +80 °C were holding temperatures?",
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Подтверждают ли абзац о проводимости Nafion-115 и описание измерений в работе Sanginov, что −40 °C и +80 °C были температурами выдержки?"
+    },
+    "V2_endpoints": {
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Для Li-Nafion-115 в EC/SL (40 мас.% сульфолана) укажи температуры, при которых у Sanginov получены нижняя и верхняя границы проводимости."
+    },
+    "V3_pure_ec": {
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Можно ли отнести диапазон проводимости Li-Nafion-115 у Sanginov к EC без сульфолана, если образец измеряли в EC/SL с 40 мас.% сульфолана?"
+    },
+    "V4_hold_temperature": {
+      "pdf_sha256": "d6744494353ffc88860f3146e17d847bb75111e105c85cae19decd277c84eb8a",
+      "question": "Можно ли по данным Sanginov о проводимости Nafion-115 назвать −40 °C и +80 °C температурами изотермической выдержки?"
+    }
+  }
+}

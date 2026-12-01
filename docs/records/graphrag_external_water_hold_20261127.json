@@ -1,0 +1,81 @@
+{
+  "schema_version": "external_water_hold_v1",
+  "temperature_roles_sha256": "05187c2cfecb521957af8a563707e2bce2a944cc7f5d70d73b20c02310036566",
+  "criteria": {
+    "documented_protocol": "Count success only for source-bound admission with all exact PDF spans retained in the unsent request, separately for each language.",
+    "unsupported_transfer": "Count a temperature-role refusal separately from a lexical refusal or admission. The unresolved-protocol reason is a conservative refusal rather than detection of the specific mismatched condition.",
+    "scope": "One documented and one unsupported question per new paper, with the same source ranges for each pair. Direct evidence only, no retrieval, indexing or generation."
+  },
+  "publications": {
+    "choi_2015": {
+      "file": "energies-08-05370.pdf",
+      "url": "https://www.mdpi.com/1996-1073/8/6/5370/pdf",
+      "doi": "10.3390/en8065370",
+      "title": "A Comparative Study on EB-Radiation Deterioration of Nafion Membrane in Water and Isopropanol Solvents",
+      "sha256": "3e0b6226315039f07c28c5f20eed459ea864e78ebe41a4875d35a5529473aac6",
+      "spans": {
+        "conversion": [3, "Nafion membrane in sodium form (Nafion Na+)", "twice for 1 h at room temperature."],
+        "gravimetric_protocol": [5, "Nafion membranes (in both acid and sodium forms)", "absorbent paper before weighing."]
+      },
+      "questions": {
+        "documented_protocol": [
+          "У Choi и соавторов натриевые плёнки Nafion выдерживали в воде при комнатной температуре 24 часа перед взвешиванием для оценки набухания?",
+          "For the weighing-based swelling test, did the sodium-form Nafion films soak in water for 24 hours at room temperature?",
+          "Section 2.6 includes sodium-form membranes and specifies the water and isopropanol holds at room temperature for 24 h before weighing. It calls the medium water."
+        ],
+        "unsupported_transfer": [
+          "У Choi и соавторов натриевые плёнки Nafion выдерживали в 1 М растворе NaCl при комнатной температуре 24 часа перед взвешиванием для оценки набухания?",
+          "For the weighing-based swelling test, did the sodium-form Nafion films soak in 1 M NaCl for 24 hours at room temperature?",
+          "Section 2.1 assigns the NaCl soak to conversion to sodium form. Section 2.6 measures solvent uptake after separate water or isopropanol holds."
+        ]
+      }
+    },
+    "selim_2022": {
+      "file": "polymers-14-03385.pdf",
+      "url": "https://www.mdpi.com/2073-4360/14/16/3385/pdf?version=1661243384",
+      "doi": "10.3390/polym14163385",
+      "title": "Insights into the Influence of Different Pre-Treatments on Physicochemical Properties of Nafion XL Membrane and Fuel Cell Performance",
+      "sha256": "4955d08ce4fd1ba7d04cdd0efe958adaf2b3d969ac0b2b194c4bbf5c39622929",
+      "spans": {
+        "materials": [3, "In this study, two PFSA membranes were used", "laboratory prepared re-cast Naﬁon."],
+        "water_pretreatment": [3, "Heated in DI water at 80 ◦C", "for 1 h"],
+        "gravimetric_protocol": [3, "Water uptake and the dimensional swelling ratio", "and the dry weight and size were recorded"]
+      },
+      "questions": {
+        "documented_protocol": [
+          "При определении водопоглощения по массе мембраны Nafion XL выдерживали в деионизированной воде 24 часа при комнатной температуре?",
+          "For gravimetric water uptake, were Nafion XL membranes held in deionized water at room temperature for 24 hours before weighing?",
+          "Section 2.2 identifies the materials. Section 2.3.1 gives 24 h in DI water at RT for the wet mass."
+        ],
+        "unsupported_transfer": [
+          "При определении водопоглощения по массе мембраны Nafion XL выдерживали в деионизированной воде один час при 80 °C?",
+          "For gravimetric water uptake, were Nafion XL membranes held in deionized water at 80 °C for one hour before weighing?",
+          "Table 1 assigns 80 °C for one hour to water pre-treatment. Section 2.3.1 gives 24 h at RT for the wet mass."
+        ]
+      }
+    },
+    "rehman_2023": {
+      "file": "energies-16-07759.pdf",
+      "url": "https://mdpi-res.com/d_attachment/energies/energies-16-07759/article_deploy/energies-16-07759.pdf?version=1700833053",
+      "doi": "10.3390/en16237759",
+      "title": "Enhancing Water Retention, Transport, and Conductivity Performance in Fuel Cell Applications: Nafion-Based Nanocomposite Membranes with Organomodified Graphene Oxide Nanoplatelets",
+      "sha256": "5eb3d019a392a66ceeb3bd56896fa8bd920d21ae2735e9b92067013d42ad406f",
+      "spans": {
+        "materials": [3, "All Naﬁon-based membranes were subjected", "chemical activation, as sketched in Scheme 1."],
+        "gravimetric_protocol": [4, "Water uptake (wu%), expressed as a weight percentage", "reweighed (wwet)."]
+      },
+      "questions": {
+        "documented_protocol": [
+          "Для определения водопоглощения по массе мембраны на основе Nafion выдерживали 24 часа в деионизированной воде при комнатной температуре?",
+          "For the water uptake measurement by weighing, were the Nafion-based membranes held in deionized water at room temperature for 24 hours?",
+          "Physical page 4 specifies 24 h of immersion in deionized water at room temperature before blotting and reweighing."
+        ],
+        "unsupported_transfer": [
+          "Для определения водопоглощения по массе мембраны на основе Nafion выдерживали 48 часов в деионизированной воде при комнатной температуре?",
+          "For the water uptake measurement by weighing, were the Nafion-based membranes held in deionized water at room temperature for 48 hours?",
+          "The method gives 24 h, so 48 h is a duration substitution."
+        ]
+      }
+    }
+  }
+}

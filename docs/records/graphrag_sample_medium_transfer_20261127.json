@@ -1,0 +1,91 @@
+{
+  "schema_version": "external_water_hold_v1",
+  "temperature_roles_sha256": "2cfd85954da096dbabfc50cdc26371bb19d774c59bd50a6eb06cb639fd10c48a",
+  "criteria": {
+    "scope": "Three new PDFs, eight questions. Fix roles and exact PDF ranges before replay. Provide identical evidence to both modes and to both languages within each paper. Direct evidence only, without search or generation.",
+    "documented_protocol": "Require source-bound admission with all registered spans in the packet. Report any lexical-only admission separately.",
+    "unsupported_transfer": "Require refusal and distinguish a source-checked mismatch from an unresolved protocol or a lexical refusal.",
+    "unresolved_link": "When the cited text lacks a requested condition, record abstention without treating a generic refusal as identification of the missing condition."
+  },
+  "publications": {
+    "passalacqua_2020": {
+      "file": "materials-13-05254.pdf",
+      "url": "https://www.mdpi.com/1996-1944/13/22/5254/pdf",
+      "doi": "10.3390/ma13225254",
+      "title": "Effects of the Chemical Treatment on the Physical-Chemical and Electrochemical Properties of the Commercial Nafion NR212 Membrane",
+      "sha256": "242374000422bf9005e538b1484c04ed738de64709a8c70456b000b2f7e70ad8",
+      "spans": {
+        "wet_and_dry_procedure": [4, "Water uptake (Wup) was determined", "(3) at 95 ◦C for 2 h."],
+        "figure_sample_conditions": [8, "Figure 2. Comparison between Wup", "(green squares) membranes."]
+      },
+      "questions": {
+        "documented_protocol": [
+          "При определении водопоглощения по массе образец N-H2O2 из Nafion NR212 выдерживали в жидкой воде 2 часа при 95 °C?",
+          "For gravimetric water uptake, was the Nafion NR212 sample N-H2O2 held in liquid water at 95 °C for 2 hours?",
+          "Section 2.3 on physical page 4 gives the 2 h wet-mass condition at 95 °C. Figure 2 on physical page 8 assigns the 95 °C liquid-water measurement to the three samples, including N-H2O2."
+        ],
+        "unsupported_transfer": [
+          "При определении водопоглощения по массе образец N-H2O2 из Nafion NR212 выдерживали в жидкой воде 24 часа при 95 °C?",
+          "For gravimetric water uptake, was the Nafion NR212 sample N-H2O2 held in liquid water at 95 °C for 24 hours?",
+          "Physical page 4 assigns 24 h to the room-temperature wet-mass procedure and 2 h to the 95 °C procedure."
+        ],
+        "unresolved_link": [
+          "Подтверждают ли методы и рис. 2, что при определении водопоглощения по массе образец N-H2O2 выдерживали 2 часа при 95 °C именно в деионизированной воде?",
+          "For gravimetric water uptake, do the methods and Figure 2 establish that Nafion sample N-H2O2 was held in specifically deionized water at 95 °C for 2 hours?",
+          "The 95 °C condition is reported for liquid water. The cited methods explicitly qualify the room-temperature condition as distilled water and do not establish the requested deionized-water specification at 95 °C."
+        ]
+      }
+    },
+    "lufrano_2021": {
+      "file": "polymers-13-00359.pdf",
+      "url": "https://www.mdpi.com/2073-4360/13/3/359/pdf",
+      "doi": "10.3390/polym13030359",
+      "title": "How the Morphology of Nafion-Based Membranes Affects Proton Transport",
+      "sha256": "f49bfff9096baaf0d4eb022e65e21a756ef08b2fa2623dd58291df842afa4518",
+      "spans": {
+        "wet_and_dry_procedure": [4, "The samples were kept in liquid water", "weighed (mdry)."],
+        "table_sample_rows_and_conditions": [7, "Table 2. Thickness, WU%, lambda, and nc", "10.8"]
+      },
+      "questions": {
+        "documented_protocol": [
+          "Показал ли образец Nafion NR212 22 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в жидкой воде при 25 °C?",
+          "For gravimetric water uptake, did Nafion NR212 show 22 wt% after it was held in liquid water at 25 °C for 24 hours?",
+          "Section 2.5 on physical page 4 describes weighing and immersion, and Table 2 on physical page 7 gives 22 wt% in the Nafion 212 row under the common 25 °C, 24 h conditions."
+        ],
+        "unsupported_transfer": [
+          "Показал ли образец Nafion NR212 29 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в жидкой воде при 25 °C?",
+          "For gravimetric water uptake, did Nafion NR212 show 29 wt% after it was held in liquid water at 25 °C for 24 hours?",
+          "Table 2 assigns 29 wt% to Nafion uncrystallized. The NR212 row gives 22 wt% under the shared conditions."
+        ]
+      }
+    },
+    "nicotera_2012": {
+      "file": "membranes-02-00325.pdf",
+      "url": "https://www.mdpi.com/2077-0375/2/2/325/pdf",
+      "doi": "10.3390/membranes2020325",
+      "title": "NMR and Electrochemical Investigation of the Transport Properties of Methanol and Water in Nafion and Clay-Nanocomposites Membranes for DMFCs",
+      "sha256": "2a92c45e379d5a867ac494ccce5d2dba64e797f6c228b40fef63c5925ae13d50",
+      "spans": {
+        "table_sample_and_medium": [4, "Table 1. Methanol solution and water uptake", "56 \n45"],
+        "weighing_method": [17, "Prior to the NMR measurements, membranes were dried", "mdry)/mdry] × 100."]
+      },
+      "questions": {
+        "documented_protocol": [
+          "У образца Swy/Nafion, который выдерживали в чистой воде при комнатной температуре, получили 45 мас.% при определении водопоглощения по массе?",
+          "For gravimetric water uptake, did Swy/Nafion show 45 wt% after it was immersed in pure water at room temperature?",
+          "Table 1 on physical page 4 puts 45 wt% in the Swy/Nafion row and pure-water column at room temperature. The weighing procedure on physical page 17 describes the immersion and weighing."
+        ],
+        "unsupported_transfer": [
+          "У образца Swy/Nafion, который выдерживали в 2 М водном растворе метанола при комнатной температуре, получили 45 мас.% поглощения при взвешивании?",
+          "For gravimetric solvent uptake, did Swy/Nafion show 45 wt% after it was immersed in 2 M aqueous methanol at room temperature?",
+          "Table 1 gives 56 wt% in the 2 M column for Swy/Nafion. The 45 wt% belongs to pure water."
+        ],
+        "unresolved_link": [
+          "Подтверждают ли таблица 1 и методика, что для определения водопоглощения по массе Swy/Nafion выдерживали в чистой воде при комнатной температуре ровно 24 часа?",
+          "For gravimetric water uptake, do Table 1 and the method establish that Swy/Nafion was immersed in pure water at room temperature for exactly 24 hours?",
+          "The cited table and uptake procedure state room temperature and the medium but leave the duration of the immersion unspecified."
+        ]
+      }
+    }
+  }
+}

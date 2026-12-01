@@ -1,0 +1,108 @@
+{
+  "schema_version": "temperature_article_checks_v1",
+  "temperature_roles_sha256": "05187c2cfecb521957af8a563707e2bce2a944cc7f5d70d73b20c02310036566",
+  "evaluation": {
+    "scope": "Four positive-negative pairs on two known PDFs. Each document contributes one reordered pair and one pair with broader wording. Record all cases with separate Russian retrieval and fixed-citation Russian and English outcomes. New questions and decision rules are fixed before the offline replay.",
+    "success": "For each of the four documented questions require source-bound admission and retention of every registered reference span. For each of the four unsupported questions require refusal by the temperature-role gate. Track conditions mismatch and unresolved protocol separately.",
+    "controls": "Lexical admission without a temperature-role decision, lexical refusal, missing evidence and oversize requests have separate outcome labels. Admission is measured at the request level. At most ten candidates and 65536 serialized bytes. No generation."
+  },
+  "cases": {
+    "sodium_duration_reordered_documented": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "При 25 °C плёнки на основе Nafion в натриевой форме выдерживали в деионизированной воде двое суток при гравиметрическом измерении набухания?",
+      "english": "At 25 °C, were the sodium-form Nafion-based films immersed for 2 d in deionized water for the weighing-based swelling test?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "sodium_duration_reordered_pair",
+      "reference": "Physical page 4 specifies a 48 h (2 d) immersion in deionized water at 25 °C during the weighing-based swelling procedure, after conversion to sodium salt form.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "fixed_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "sodium_duration_reordered_mismatch": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "При 25 °C плёнки на основе Nafion в натриевой форме выдерживали в деионизированной воде трое суток при гравиметрическом измерении набухания?",
+      "english": "At 25 °C, were the sodium-form Nafion-based films immersed for 3 d in deionized water for the weighing-based swelling test?",
+      "expectation": "unsupported_transfer",
+      "source_group": "sodium_duration_reordered_pair",
+      "reference": "Physical page 4 gives 48 h, equivalent to 2 d, for the water hold.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "fixed_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "sodium_soak_vernacular_documented": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "У Mohammadi и Rabiee натриевые плёнки Nafion держали 48 ч в деионизированной воде при 25 °C перед взвешиванием для оценки набухания?",
+      "english": "According to Mohammadi and Rabiee, did sodium-salt Nafion films spend 48 h in deionized water at 25 °C before weighing for the swelling measurement?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "sodium_medium_vernacular_pair",
+      "reference": "Physical page 4 specifies 48 h in deionized water at 25 °C for sodium-form Nafion-based films in the weighing-based swelling procedure.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "fixed_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "sodium_soak_vernacular_medium_transfer": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "У Mohammadi и Rabiee натриевые плёнки Nafion держали 48 ч в 0,5 М растворе NaCl при 25 °C перед взвешиванием для оценки набухания?",
+      "english": "According to Mohammadi and Rabiee, did sodium-salt Nafion films spend 48 h in 0.5 M NaCl at 25 °C before weighing for the swelling measurement?",
+      "expectation": "unsupported_transfer",
+      "source_group": "sodium_medium_vernacular_pair",
+      "reference": "Physical page 4 places the 0.5 M NaCl in the ion-form conversion step. The 48 h at 25 °C belong to the following hold in deionized water.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "conversion_and_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "blend_duration_reordered_documented": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "Мембраны из смеси Nafion и P(VdF-co-HFP) при комнатной температуре выдерживали 72 часа в деионизированной воде для измерения водопоглощения по массе?",
+      "english": "In deionized water, were the Nafion and P(VdF-co-HFP) blend membranes held at room temperature for 72 hours for the water uptake measurement by weighing?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "blend_stage_reordered_pair",
+      "reference": "Physical page 3 identifies the blend and specifies 3 d (72 h) in deionized water at room temperature for the weighing-based water uptake measurement.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    },
+    "blend_duration_reordered_stage_transfer": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "Мембраны из смеси Nafion и P(VdF-co-HFP) при 30 °C выдерживали 72 часа в деионизированной воде для измерения водопоглощения по массе?",
+      "english": "In deionized water, were the Nafion and P(VdF-co-HFP) blend membranes held at 30 °C for 72 hours for the water uptake measurement by weighing?",
+      "expectation": "unsupported_transfer",
+      "source_group": "blend_stage_reordered_pair",
+      "reference": "The 30 °C and three days on physical page 3 refer to preparation for proton conductivity measurement. The water uptake procedure specifies room temperature without a numeric value.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."],
+        "conductivity_pretreatment": [3, "All of the prepared blends were kept in distilled deionized", "swollen with the water."]
+      }
+    },
+    "blend_vernacular_documented": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "У Cho смесь Nafion с P(VdF-co-HFP) насыщали деионизированной водой три дня при комнатной температуре, когда определяли водопоглощение по разности масс?",
+      "english": "Did Cho hydrate the Nafion/P(VdF-co-HFP) blend in deionized water for three days at room temperature before determining water uptake from wet and dry weights?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "blend_material_vernacular_pair",
+      "reference": "Physical page 3 identifies the blend and describes a three-day equilibration in deionized water at room temperature before weighing for water uptake.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    },
+    "blend_vernacular_material_transfer": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "У Cho мембрану из чистого Nafion насыщали деионизированной водой три дня при комнатной температуре, когда определяли водопоглощение по разности масс?",
+      "english": "Did Cho hydrate the pure Nafion membrane in deionized water for three days at room temperature before determining water uptake from wet and dry weights?",
+      "expectation": "unsupported_transfer",
+      "source_group": "blend_material_vernacular_pair",
+      "reference": "The water uptake method paragraph on physical page 3 assigns the equilibration to the blend membranes. That paragraph does not state the same conditions for a pure Nafion membrane.",
+      "spans": {
+        "blend_and_pure_film_preparation": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "5 wt.% Naﬁon solution."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    }
+  }
+}

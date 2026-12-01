@@ -6,8 +6,10 @@ import pytest
 
 from scripts import gigachat_answer_smoke as files
 from scripts.benchmark_retrieval_capture_20261105 import BASE, read
+from scripts.benchmark_retrieval_replay_20261105 import _matches_archived_trace
 from scripts.benchmark_retrieval_replay_20261105 import replay as replay_historical_channels
-from scripts.reference_quote_runtime_checks_20261105 import baseline_scope
+from scripts.check_condition_context_20261106 import completion_inventory
+from scripts.reference_quote_runtime_checks_20261105 import baseline_scope, inventory_scope
 from scripts.review_benchmark_retrieval_repair_20261105 import presence, render
 
 
@@ -30,10 +32,22 @@ def settings():
 
 def test_real_service_reproduces_every_baseline_boundary(source, settings):
     result = replay(source, settings)
-    assert result["trace"] == source["trace"]
+    expected = deepcopy(source["trace"])
+    relation_diagnostic = expected["metadata"]["evidence_adequacy"]["relation_requirements"]
+    assert relation_diagnostic["version"] == 3
+    relation_diagnostic["version"] = 5
+    assert result["trace"] == expected
+    assert source["trace"]["metadata"]["evidence_adequacy"]["relation_requirements"]["version"] == 3
     assert len(result["stages"]) == len(source["stages"])
     assert result["boundary"] == source["boundary"]
     assert {c["name"] for c in result["channel_calls"]} == {"exact_search", "semantic_search"}
+
+
+def test_version_bridge_requires_empty_relation_diagnostics():
+    relations = {"required": ["qens_residence_time"], "missing": [], "details": {}}
+    current = {"metadata": {"evidence_adequacy": {"relation_requirements": {**relations, "version": 5}}}}
+    archived = {"metadata": {"evidence_adequacy": {"relation_requirements": {**relations, "version": 3}}}}
+    assert not _matches_archived_trace(current, archived)
 
 
 def test_corrupt_expected_trace_rejected(source, settings):
@@ -71,6 +85,57 @@ def test_wide_rerank_does_not_change_channel_queries_or_top_k(source, settings):
     wide = replay(source, settings, wide=True)
     assert baseline["channel_calls"] == wide["channel_calls"]
     assert len(wide["trace"]["retrieval"]["results"]) <= source["api"]["top_k"]
+
+
+@pytest.fixture(params=["Q02", "Q03", "Q04"])
+def current_replay(request, settings):
+    case_id = request.param
+    folder = BASE / "capture_v02" / case_id
+    files.verify_manifest(folder)
+    archive, corpus, articles = [read(folder / name) for name in ("boundaries.json", "corpus.json", "articles.json")]
+    with inventory_scope(corpus, articles), completion_inventory(corpus, articles) as loader_calls:
+        result = replay_historical_channels(archive, settings, replacement=lambda response: response)
+    return case_id, result, corpus, loader_calls
+
+
+def test_current_service_uses_registered_sources_with_frozen_channels(current_replay):
+    case_id, result, corpus, loader_calls = current_replay
+    assert result["boundary"] == {"status": "stopped_before_generation", "generation_reached": True}
+    trace = result["trace"]
+    metadata = trace["metadata"]
+
+    if case_id == "Q03":
+        completion = metadata["condition_context_completion"]
+        assert completion["reason"] == "bounded_methods_context_added"
+        assert len(loader_calls) == 1
+        assert loader_calls[0]["anchor_chunk_id"] == completion["anchor_chunk_id"]
+        added, = completion["added_chunk_ids"]
+        support, = completion["supports"]
+        source = corpus[added]
+        assert support["chunk_id"] == added
+        assert source["article_id"] == corpus[completion["anchor_chunk_id"]]["article_id"]
+        assert (source["page_start"], source["page_end"]) == (2, 3)
+        evidence, = [item for item in trace["evidence"] if item["chunk_id"] == added]
+        assert evidence["text"] == source["full_text"]
+        supports = [support]
+    else:
+        title, recipes = {
+            "Q02": ("Guo 2020", ["oxide_comparison", "oxide_synthesis", "oxide_eis"]),
+            "Q04": ("Istomina 2021", ["thermal_cycles", "hold_interpretation", "crystals", "amorphous"]),
+        }[case_id]
+        assert not loader_calls
+        fidelity, facts = metadata["answer_fidelity"], metadata["source_facts"]
+        assert fidelity["eligible"] and facts["eligible"]
+        assert not fidelity["missing_source_roles"]
+        assert [record["recipe"] for record in facts["records"]] == recipes
+        assert {item["title"] for item in trace["evidence"]} == {title}
+        supports = [anchor for requirement in fidelity["requirements"] for anchor in requirement["anchors"]]
+        assert {corpus[support["chunk_id"]]["title"] for support in supports} == {title}
+
+    for support in supports:
+        raw = corpus[support["chunk_id"]]["full_text"]
+        assert support["text"] == raw[support["start"]:support["end"]]
+        assert support["raw_chunk_sha256"] == files.sha(raw.encode("utf-8"))
 
 
 def test_page_overlap_alone_does_not_count_as_quote():

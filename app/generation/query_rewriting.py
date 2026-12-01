@@ -1,9 +1,4 @@
-"""Request-local web port of the archived v0.2 rewrite contract; no global patches.
-
-The nullable title context is an explicit general-question extension. With a bound
-context, request bytes and validation follow the archived experiment. Structural
-validation is not the manual meaning review used in that experiment.
-"""
+"""Request-local rewrite contract and deterministic checks on the archived wire format."""
 
 from __future__ import annotations
 
@@ -13,10 +8,12 @@ import re
 import unicodedata
 from typing import Any
 
+from app.generation.article_discovery import requested as publication_question
 from app.generation.gigachat import _json
+from app.generation.rewrite_constraints import numbers, quantities, validate_constraints
 
 VERSION = "question_rewriting_web_v0.1"
-VALIDATOR_VERSION = "question_rewriting_experiment_v0.2"
+VALIDATOR_VERSION = "question_rewriting_web_validator_v0.3"
 
 
 def question_body(question: str) -> str:
@@ -37,9 +34,16 @@ Chemistry: Russian 'простые эфиры' are ethers; 'сложные эф�
 Keep diethers/triethers distinct from diesters/triesters. Holding/resting after charging is not soaking or immersion.
 Preserve holding duration and charging potential exactly. Preserve uncertainty and negation. Do not output methods or
 mechanisms absent from the question as assumed answers. No page hints. Output only JSON, below1200 tokens."""
-SCHEMA = {"type": "object", "additionalProperties": False, "required": ["english_question"],
+SCHEMA: dict[str, Any] = {"type": "object", "additionalProperties": False, "required": ["english_question"],
           "properties": {"english_question": {"type": "string"},
                          "keywords": {"type": "array", "maxItems": 6, "items": {"type": "string"}}}}
+PUBLICATION_INSTRUCTION = (
+    "\nFor a question asking which works cover a subject, also return publication_subject. Copy the contiguous part "
+    "of english_question that describes the scientific subject, including its material, property or phenomenon, "
+    "and any conditions or numerical constraints. Exclude the wording that asks about publications or how they "
+    "cover the subject. For example, from 'Which papers contain observations about Nafion swelling in EC?' "
+    "copy 'Nafion swelling in EC'. For a plain mention question the subject may be a single name."
+)
 
 
 
@@ -48,7 +52,12 @@ def norm(text: str) -> str:
 
 
 def identifiers(question: str) -> list[str]:
-    return list(dict.fromkeys(re.findall(r"[A-Za-z][A-Za-z0-9₀₁₂₃₄₅₆₇₈₉⁺⁻]*", question)))
+    # A decimal formulation code such as FDH-1.35M-LiPD is one identifier.
+    pattern = (
+        r"[A-Za-z][A-Za-z0-9]*-\d+\.\d+[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z][A-Za-z0-9]*)+"
+        r"|[A-Za-z][A-Za-z0-9₀₁₂₃₄₅₆₇₈₉⁺⁻]*"
+    )
+    return list(dict.fromkeys(re.findall(pattern, question)))
 
 
 def context_valid(context: Any) -> dict[str, str]:
@@ -81,18 +90,22 @@ def translation_valid(english: Any, question: str, context: dict[str, str] | Non
     for term in identifiers(question):
         if not re.search(r"(?<!\w)" + re.escape(norm(term)) + r"(?!\w)", norm(english)):
             raise ValueError("Locked identifier lost: " + term)
-    original = set(re.findall(r"\d+(?:[.,]\d+)?", norm(question)))
-    translated = set(re.findall(r"\d+(?:[.,]\d+)?", norm(english)))
+    normalized_question, normalized_english = norm(question), norm(english)
+    original = numbers(normalized_question)
+    translated = numbers(normalized_english)
     if original != translated:
         raise ValueError("Numeric constraints lost or invented")
     bad = contradictions(english, question, (context["title"] if context is not None else ""))
     if bad:
         raise ValueError(";".join(bad))
+    validate_constraints(normalized_question, normalized_english)
     return english
 
 
 def normalize(value: Any, question: str, context: dict[str, str] | None, *, legacy: bool = False) -> dict[str, Any]:
     allowed = {"english_question", "keywords"} | ({"requirements"} if legacy else set())
+    if not legacy and context is None and publication_question(question):
+        allowed.add("publication_subject")
     if not isinstance(value, dict) or not {"english_question"} <= value.keys() <= allowed:
         raise ValueError("Rewrite schema mismatch")
     english = translation_valid(value["english_question"], question, context)
@@ -102,7 +115,8 @@ def normalize(value: Any, question: str, context: dict[str, str] | None, *, lega
     if not isinstance(raw, list):
         diagnostics.append({"reason": "auxiliary_keywords_not_array_ignored"})
         raw = []
-    numbers = set(re.findall(r"\d+(?:[.,]\d+)?", norm(question)))
+    base_numbers = numbers(norm(question))
+    base_quantities = quantities(norm(question))
     for index, item in enumerate(raw):
         reason = None
         if not isinstance(item, str):
@@ -111,8 +125,10 @@ def normalize(value: Any, question: str, context: dict[str, str] | None, *, lega
             reason = "auxiliary_empty_ignored"
         elif len(item) > 300:
             reason = "auxiliary_oversized_ignored"
-        elif set(re.findall(r"\d+(?:[.,]\d+)?", norm(item))) - numbers:
+        elif numbers(norm(item)) - base_numbers:
             reason = "auxiliary_new_number_ignored"
+        elif quantities(norm(item)) - base_quantities:
+            reason = "auxiliary_wrong_numeric_context_ignored"
         elif contradictions(item, question, (context["title"] if context is not None else "")):
             reason = "auxiliary_semantic_contradiction_ignored"
         elif item.strip() in kept:
@@ -127,19 +143,40 @@ def normalize(value: Any, question: str, context: dict[str, str] | None, *, lega
                 diagnostics.append({"index": index, "reason": "auxiliary_whitespace_trimmed"})
     if legacy and "requirements" in value:
         diagnostics.append({"reason": "legacy_requirements_archived_not_executed"})
-    return {"english_question": english, "keywords": kept, "requirements": [],
+    plan: dict[str, Any] = {"english_question": english, "keywords": kept, "requirements": [],
             "normalization_diagnostics": diagnostics, "article_context": context}
+    if "publication_subject" in value:
+        subject = value["publication_subject"]
+        if isinstance(subject, str) and _valid_publication_subject(subject.strip(), english):
+            plan["publication_subject"] = subject.strip()
+        else:
+            diagnostics.append({"reason": "invalid_publication_subject_ignored"})
+    return plan
+
+
+def _valid_publication_subject(subject: str, english: str) -> bool:
+    if not 0 < len(subject) <= 500 or norm(subject) == norm(english):
+        return False
+    if not re.search(r"(?<!\w)" + re.escape(norm(subject)) + r"(?!\w)", norm(english)):
+        return False
+    # The subject is a span from the validated question. Keep its numerical
+    # constraints and explicit abbreviations/identifiers as well.
+    locked = re.findall(
+        r"\b(?:[A-Za-z]+[-‐‑–][A-Za-z]+|[A-Z]{2,}[A-Za-z0-9]*|[A-Za-z]+\d+\w*|\d+(?:[.,]\d+)?)\b", english,
+    )
+    return all(re.search(r"(?<!\w)" + re.escape(norm(term)) + r"(?!\w)", norm(subject)) for term in locked)
 
 
 def validate(plan: Any, question: str) -> dict[str, Any]:
-    if (not isinstance(plan, dict) or set(plan) != {"english_question", "keywords", "requirements",
-                                                                "normalization_diagnostics", "article_context"}
+    keys = {"english_question", "keywords", "requirements", "normalization_diagnostics", "article_context"}
+    if (not isinstance(plan, dict) or set(plan) - {"publication_subject"} != keys
             or plan["requirements"] != [] or not isinstance(plan["normalization_diagnostics"], list)):
         raise ValueError("Invalid canonical rewrite plan")
     translation_valid(plan["english_question"], question, plan["article_context"])
-    normalized = normalize({"english_question": plan["english_question"], "keywords": plan["keywords"]},
-                           question, plan["article_context"])
-    if normalized["keywords"] != plan["keywords"] or normalized["normalization_diagnostics"]:
+    fields = {key: plan[key] for key in ("english_question", "keywords", "publication_subject") if key in plan}
+    normalized = normalize(fields, question, plan["article_context"])
+    if (normalized["keywords"] != plan["keywords"] or normalized.get("publication_subject") != plan.get("publication_subject")
+            or normalized["normalization_diagnostics"]):
         raise ValueError("Canonical keywords require undeclared normalization")
     return plan
 
@@ -152,9 +189,13 @@ def request(case: dict[str, Any], model: str, context: dict[str, str] | None) ->
         raise ValueError("Title context article/PDF identity mismatch")
     data = {"question": case["question_original"], "verified_article": context,
             "locked_identifiers": identifiers(case["question_original"])}
+    schema, system = SCHEMA, SYSTEM
+    if context is None and publication_question(case["question_original"]):
+        schema = {**SCHEMA, "properties": {**SCHEMA["properties"], "publication_subject": {"type": "string"}}}
+        system = SYSTEM.replace("No other fields.", "Use only the declared fields.") + PUBLICATION_INSTRUCTION
     return json.dumps({"model": model, "max_tokens": 1200, "stream": False,
-        "response_format": {"type": "json_schema", "schema": SCHEMA, "strict": True},
-        "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]},
+        "response_format": {"type": "json_schema", "schema": schema, "strict": True},
+        "messages": [{"role": "system", "content": system}, {"role": "user", "content": json.dumps(data, ensure_ascii=False)}]},
         ensure_ascii=False, allow_nan=False).encode()
 
 

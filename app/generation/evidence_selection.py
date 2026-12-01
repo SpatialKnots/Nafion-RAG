@@ -6,8 +6,23 @@ from dataclasses import asdict, dataclass
 
 from app.generation.evidence_adequacy import LIGATURES, distinctive_query_terms, term_matches_text
 from app.generation.required_concepts import assess_required_concepts
-from app.retrieval.requested_context import retain_requested_context
+from app.retrieval.requested_context import normalize, retain_requested_context
 from app.retrieval.search import SearchResult
+
+_MASS_UPTAKE = r"массов\w*\s+поглощен|\b(?:mass|weight|gravimetric)\s+(?:solvent\s+)?(?:uptake|absorption)"
+_PURE_SOLVENT = r"\b(?:чист\w*|pure|neat|single[- ]solvents?)\b"
+_SALT_CHANGE = r"\b(?:концентрац\w*|добавлени\w*|concentration|addition|adding)\b"
+_SALT = r"\b(?:соль|сол[июь]|salt|lipf6)\b"
+_LITHIATED_MEMBRANE = r"\b(?:li\s*\+?\s*[-‐‑]?\s*(?:form\s+)?(?:n\s*\d+|nafion)|lithiated\s+nafion)\b"
+_MEASURED_UPTAKE_TABLE = re.compile(
+    r"\btable\s+\d+\b.{0,180}\bionic conductivit(?:y|ies)\b.{0,280}"
+    r"\bsolvent type\s+weight uptake\s*,?\s*(?:ω\s*)?\(\s*%\s*\).{0,100}\bionic conductivity\s*\(\s*s\s*/\s*cm\s*\)"
+    r".{0,160}\b\w{2,8}\s+\d+(?:[.,]\d+)?\s+\d+(?:[.,]\d+)?\s+\d+(?:[.,]\d+)?\s"
+)
+_CONDUCTIVITY_CONCENTRATION_FIGURE = re.compile(
+    r"\bfig(?:ure)?\.?\s*\d+\b.{0,200}\bmembrane conductivity\s+as a function of\s+"
+    r"(?:the\s+)?(?:salt|lipf6)\s+concentration\b"
+)
 
 
 @dataclass(frozen=True)
@@ -58,7 +73,11 @@ def select_answer_evidence(question: str, results: list[SearchResult], *, additi
     selected = _diversify_by_article(ranked, preferred_per_article=2)
     filtered_to_conductivity_plasticizer_evidence = False
     if conductivity_plasticizer_intent and any(score > 0 for score in conductivity_plasticizer_scores.values()):
-        selected = [result for result in selected if conductivity_plasticizer_scores[result.chunk_id] > 0]
+        preferred = [result for result in selected if conductivity_plasticizer_scores[result.chunk_id] > 0]
+        measured = _retain_conductivity_measurements(
+            question, [result for result in selected if conductivity_plasticizer_scores[result.chunk_id] == 0],
+        )
+        selected = [*measured, *preferred]
         filtered_to_conductivity_plasticizer_evidence = True
     selected, retention_metadata = _retain_required_concept_evidence(question, selected, ranked)
     selected, requested_context = retain_requested_context(question, selected, limit=max(1, len(selected)))
@@ -86,6 +105,24 @@ def select_answer_evidence(question: str, results: list[SearchResult], *, additi
             **({"requested_context_retention": requested_context} if requested_context is not None else {}),
         },
     )
+
+
+def _retain_conductivity_measurements(question: str, candidates: list[SearchResult]) -> list[SearchResult]:
+    """Keep existing measurement candidates whose terminology differs from the plasticizer heuristic."""
+    query = normalize(question)
+    uptake = re.search(_MASS_UPTAKE, query) and re.search(_PURE_SOLVENT, query)
+    salt_change = re.search(_SALT_CHANGE, query) and re.search(_SALT, query)
+    if not uptake and not salt_change:
+        return []
+    retained = []
+    for candidate in candidates:
+        body = normalize(candidate.full_text or candidate.snippet)
+        if re.search(_LITHIATED_MEMBRANE, body) and (
+            (uptake and _MEASURED_UPTAKE_TABLE.search(body))
+            or (salt_change and _CONDUCTIVITY_CONCENTRATION_FIGURE.search(body))
+        ):
+            retained.append(candidate)
+    return retained
 
 
 def _retain_required_concept_evidence(

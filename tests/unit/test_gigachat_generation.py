@@ -322,11 +322,17 @@ def test_bad_ca_file_is_explicit_and_no_transport(monkeypatch, tmp_path):
     assert not transport.requests
 
 
-@pytest.mark.parametrize("reason", ["length", "blacklist", "function_call", "error", None])
-def test_incomplete_filtered_or_function_reply_is_not_abstention(reason):
+@pytest.mark.parametrize(("reason", "message"), [
+    ("length", "лимита токенов"),
+    ("blacklist", "тематическим фильтром"),
+    ("function_call", "вызов функции"),
+    ("error", "с ошибкой"),
+    (None, "отсутствующий finish_reason"),
+])
+def test_incomplete_filtered_or_function_reply_is_not_abstention(reason, message):
     reply = envelope()
     reply["choices"][0]["finish_reason"] = reason
-    with pytest.raises(GenerationOutputError, match="incomplete or filtered"):
+    with pytest.raises(GenerationOutputError, match=message):
         provider()._parse_response(reply)
 
 

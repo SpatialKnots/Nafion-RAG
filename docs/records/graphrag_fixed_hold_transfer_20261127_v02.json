@@ -1,0 +1,56 @@
+{
+  "schema_version": "temperature_article_checks_v1",
+  "temperature_roles_sha256": "ef3f20ecf0fd337f00fc4fb64b0f0140acf4f1f1cc5d09003b22db537d72f47d",
+  "cases": {
+    "mohammadi_sodium_water_hold": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "Подтверждает ли работа Mohammadi и Rabiee, что при гравиметрическом определении набухания плёнки на основе Nafion в натриевой форме выдерживали в деионизированной воде 48 часов при температуре 25 °C?",
+      "english": "Does Mohammadi and Rabiee report that the sodium-form Nafion-based films were held in deionized water for 48 hours at 25 °C for the gravimetric swelling measurement?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "different_group_previously_used_for_negative_control",
+      "reference": "Physical page 4 links the 48 h at 25 °C in deionized water to sodium-form Nafion-based films in the weighing-based swelling procedure. The 80 °C step is vacuum drying.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "fixed_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "mohammadi_drying_temperature_transfer": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "Подтверждает ли работа Mohammadi и Rabiee, что при гравиметрическом определении набухания плёнки на основе Nafion в натриевой форме выдерживали в деионизированной воде 48 часов при температуре 80 °C?",
+      "english": "Does Mohammadi and Rabiee report that the sodium-form Nafion-based films were held in deionized water for 48 hours at 80 °C for the gravimetric swelling measurement?",
+      "expectation": "unsupported_transfer",
+      "source_group": "different_group_previously_used_for_negative_control",
+      "reference": "Physical page 4 identifies 80 °C as the vacuum drying temperature, while 48 h in deionized water was at 25 °C.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "fixed_hold": [4, "First, the Nafion-based films", "at 25\u0001C."],
+        "vacuum_drying": [4, "The films were dried in a", "dried weight of the films."]
+      }
+    },
+    "cho_blend_room_temperature_hold": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "Подтверждает ли работа Cho, что для гравиметрического определения водопоглощения мембран из смеси Nafion и P(VdF-co-HFP) их выдерживали в деионизированной воде 3 дня при комнатной температуре?",
+      "english": "Does Cho report holding the Nafion and P(VdF-co-HFP) blend membranes in deionized water at room temperature for 3 days for the gravimetric water uptake measurement?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "additional_group",
+      "reference": "Physical page 3 describes the blend composition and the three-day equilibration in deionized water at room temperature for the weighing-based water uptake measurement. The passage supplies no numeric room temperature.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    },
+    "cho_conductivity_temperature_transfer": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "Подтверждает ли работа Cho, что для гравиметрического определения водопоглощения мембран из смеси Nafion и P(VdF-co-HFP) их выдерживали в деионизированной воде 3 дня при температуре 30 °C?",
+      "english": "Does Cho report holding the Nafion and P(VdF-co-HFP) blend membranes in deionized water at 30 °C for 3 days for the gravimetric water uptake measurement?",
+      "expectation": "unsupported_transfer",
+      "source_group": "additional_group",
+      "reference": "The three-day pretreatment at 30 °C on physical page 3 precedes proton conductivity measurements. The water uptake procedure specifies room temperature without a numeric temperature.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."],
+        "conductivity_pretreatment": [3, "All of the prepared blends were kept in distilled deionized", "swollen with the water."]
+      }
+    }
+  }
+}

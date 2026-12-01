@@ -3,12 +3,32 @@
 from __future__ import annotations
 
 from contextlib import ExitStack
+from copy import deepcopy
 from dataclasses import asdict
 from typing import Any
 from unittest.mock import patch
 
 from scripts.benchmark_retrieval_capture_20261105 import FUNCTIONS
 from scripts.run_swelling_retrieval_audit import CaptureComplete, NoGeneration
+
+
+def _matches_archived_trace(trace: dict[str, Any], archived: dict[str, Any]) -> bool:
+    if trace == archived:
+        return True
+
+    relations = trace["metadata"].get("evidence_adequacy", {}).get("relation_requirements", {})
+    # Version 5 added contextual requirements. For the empty diagnostic, only
+    # the version differs. Compare a copy and preserve the actual service trace.
+    if relations.get("version") != 5:
+        return False
+    if {key: relations.get(key) for key in ("required", "missing", "details")} != {
+        "required": [], "missing": [], "details": {},
+    }:
+        return False
+
+    comparison = deepcopy(trace)
+    comparison["metadata"]["evidence_adequacy"]["relation_requirements"]["version"] = 3
+    return comparison == archived
 
 
 def replay(value: dict[str, Any], settings: Any, *, wide: bool = False,
@@ -105,7 +125,7 @@ def replay(value: dict[str, Any], settings: Any, *, wide: bool = False,
     if "generation_evidence" in observer_names:
         stages.append({"name": "generation_evidence", "results": trace["evidence"]})
     if not wide and replacement is None:
-        if trace != value["trace"]:
+        if not _matches_archived_trace(trace, value["trace"]):
             raise ValueError("Baseline full service trace differs")
         for previous, current in zip(expected, stages, strict=True):
             if previous["name"] != current["name"] or previous["results"] != current["results"]:

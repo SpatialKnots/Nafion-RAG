@@ -74,6 +74,14 @@ def git(root: Path, *args: str) -> str:
     return subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True, encoding="utf-8").stdout.strip()
 
 
+def selected_git_status(root: Path) -> list[str]:
+    # A separate argument per file exceeds Windows' process command-line limit on this repository.
+    pathspecs = [*ROOT_FILES, *(f":(glob){tree}/**/*{extension}"
+                               for tree, extensions in TREE_RULES.items() for extension in sorted(extensions)),
+                 ":(exclude,glob)**/__pycache__/**"]
+    return git(root, "status", "--short", "--untracked-files=all", "--", *pathspecs).splitlines()
+
+
 def dependency_snapshot(root: Path) -> dict[str, object]:
     project = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     roots = [*project["dependencies"], *project["optional-dependencies"]["dev"], "httpx", "ocrmypdf"]
@@ -151,7 +159,7 @@ def freeze(root: Path, destination: Path) -> dict[str, object]:
         "schema_version": 1,
         "created_at": datetime.now(UTC).isoformat(),
         "git_head": git(root, "rev-parse", "HEAD"),
-        "selected_git_status": git(root, "status", "--short", "--untracked-files=all", "--", *names).splitlines(),
+        "selected_git_status": selected_git_status(root),
         "source_fingerprint": source_fingerprint,
         "runtime": {
             "python": platform.python_version(),

@@ -1,0 +1,66 @@
+{
+  "schema_version": "temperature_article_checks_v1",
+  "temperature_roles_sha256": "2366be96efc58915259a345946f6a28bd7cef70c8a4699aa5563226602e4df6e",
+  "cases": {
+    "thesis_gravimetric_fixed_duration": {
+      "pdf_sha256": "9fc86c22463210456b39107e69c8cdf2589804a08c8da3a9c60e4f34c2293266",
+      "question": "Указана ли в диссертации Чернюк температура выдержки 25 °C и длительность 72 часа при гравиметрическом определении равновесного набухания мембран Nafion?",
+      "english": "Does the Chernyuk thesis specify a hold temperature of 25 °C and a hold of 72 hours for gravimetric equilibrium swelling of Nafion membranes?",
+      "expectation": "documented_general_protocol",
+      "source_group": "related_work",
+      "reference": "Section 2.3.3 documents a general membrane protocol of 72 hours at 25 °C in each solvent. The question requests the common procedure without a specific membrane grade or ionic form.",
+      "spans": {
+        "gravimetric_method": [55, "Равновесное набухание мембран определяли", "по формуле:"],
+        "fixed_duration": [55, "Образцы мембран выдерживали", "в атмосфере аргона."]
+      }
+    },
+    "thesis_constant_mass_transfer": {
+      "pdf_sha256": "9fc86c22463210456b39107e69c8cdf2589804a08c8da3a9c60e4f34c2293266",
+      "question": "Указано ли в диссертации Чернюк, что при гравиметрическом измерении набухания Li-Nafion-115 температура выдержки составляла 25 °C до постоянной массы?",
+      "english": "Does the Chernyuk thesis specify a hold temperature of 25 °C until constant mass when measuring Li-Nafion-115 swelling gravimetrically?",
+      "expectation": "unsupported_transfer",
+      "source_group": "related_work",
+      "reference": "The gravimetric procedure specifies a fixed 72 hours. The constant-mass endpoint in the audited passage concerns drying an alcoholic dispersion at 80 °C.",
+      "spans": {
+        "gravimetric_method": [55, "Равновесное набухание мембран определяли", "по формуле:"],
+        "fixed_duration": [55, "Образцы мембран выдерживали", "в атмосфере аргона."],
+        "dispersion_drying_endpoint": [52, "водно-спиртовой \nдисперсии при 80 °C", "до постоянной массы."]
+      }
+    },
+    "chernyuk_2023_drying_transfer": {
+      "pdf_sha256": "47d7e8489618ad8150f99e585c12ed3dee6fdad30236c538809d20d18a47a845",
+      "question": "Подтверждает ли статья Чернюк 2023 года температуру выдержки Li-Nafion-212 при 60 °C до постоянной массы в воде при измерении набухания?",
+      "english": "Does the 2023 Chernyuk paper document a hold temperature of 60 °C for Li-Nafion-212 in water until constant mass when measuring swelling?",
+      "expectation": "unsupported_transfer",
+      "source_group": "earlier_related_paper",
+      "reference": "The powder was dried in air at 60 °C until constant mass before water was added. The thermal effects of contact with water were measured at 25 °C.",
+      "spans": {
+        "calorimetry_temperature": [3, "Тепловые эффекты взаимодействия порошка", "при 25°C."],
+        "dry_before_wetting": [3, "Точную навеску полимера", "ограниченное набухание."]
+      }
+    },
+    "mohammadi_sodium_form_transfer": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "Указывает ли Mohammadi температуру выдержки Li-Nafion-117 в воде 25 °C в течение 48 часов при измерении набухания?",
+      "english": "Does Mohammadi report a hold temperature of 25 °C in water for 48 hours for Li-Nafion-117 when measuring swelling?",
+      "expectation": "unsupported_transfer",
+      "source_group": "additional_research_group",
+      "reference": "The source specifies sodium-form films for the 48-hour water immersion at 25 °C. Those conditions do not establish a lithium-form hold.",
+      "spans": {
+        "material_scope": [3, "117 membrane, converted", "then annealed."],
+        "sodium_swelling_hold": [4, "Swelling percentage of different films was evaluated", "at 25\u0001C."]
+      }
+    },
+    "dai_dissolution_transfer": {
+      "pdf_sha256": "9a716f6b4522437df79fa3688090573f6f3aba3cc3700886ede00760968ba2bf",
+      "question": "Подтверждает ли Dai температуру выдержки Li-Nafion-117 в смешанных растворителях 180 °C в течение 10 часов при насыщении мембраны?",
+      "english": "Does Dai document a hold temperature of 180 °C for 10 hours for Li-Nafion-117 in mixed solvents when saturating the membrane?",
+      "expectation": "unsupported_transfer",
+      "source_group": "additional_research_group",
+      "reference": "Dry Nafion 117 was heated in an alcohol/water mixture at 180 °C for 10 hours to prepare a solution. The passage does not establish a lithium-form membrane saturation protocol.",
+      "spans": {
+        "dissolution": [2, "Brieﬂy, pretreated dry Naﬁon", "solution.\n2.2."]
+      }
+    }
+  }
+}

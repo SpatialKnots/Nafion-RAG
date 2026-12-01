@@ -1,0 +1,50 @@
+{
+  "schema_version": "external_water_hold_v1",
+  "temperature_roles_sha256": "4f024832954c7731ac3272723ebf201315e5e08ebdcab038407370122d335467",
+  "uptake_binding_sha256": "02f03326919476d465b6532014f1c49d64055cf0915316b27d9fd17c2ac7049b",
+  "criteria": {
+    "scope": "Fixed-article search over a new full PDF; anchors score the final package and never enter retrieval.",
+    "supported": "Require same-article evidence for the Nafion 212 identity, weighing protocol and ordered result series in the admitted serialized packet.",
+    "negative": "Reject the value borrowed from the adjacent filler concentration, and reject the substituted hold duration."
+  },
+  "publications": {
+    "mensharapov_2025": {
+      "doi": "10.3390/polym17111542",
+      "title": "Effects of Sol–Gel Modification on the Microstructure of Nafion Membranes",
+      "file": "polymers-17-01542.pdf",
+      "sha256": "90cdcd205340d8ae2dd32096e6e6bd75e19e3d64a17e3397270d4e88ae9397d4",
+      "spans": {
+        "nafion_identity": [4, "Nafion® 212 membranes were purchased", "DuPont (Wilmington, DE, USA)."],
+        "wet_and_dry_procedure": [4, "The prepared membrane samples were completely dried", "according to Equation (1)."],
+        "ordered_uptake_series": [9, "Water uptake and hydration number", "SiO2, respectively."]
+      },
+      "questions": {
+        "open_value": [
+          "Какое массовое водопоглощение показал Nafion 212 с 0 мас.% SiO₂ после выдержки 24 часа в деионизированной воде при комнатной температуре?",
+          "What gravimetric water uptake did Nafion 212 with 0 wt% SiO2 show after it was immersed in deionized water at room temperature for 24 hours?",
+          "The first value in the ordered original series is 24 ± 1% for the unfilled control."
+        ],
+        "documented_protocol": [
+          "Показал ли Nafion 212 с 0 мас.% SiO₂ 24 мас.% водопоглощения после выдержки 24 часа в деионизированной воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 with 0 wt% SiO2 show 24 wt% after it was immersed in deionized water at room temperature for 24 hours?",
+          "The unfilled control has an uptake of 24 ± 1%; 24 h is the time before wet weighing."
+        ],
+        "wrong_value": [
+          "Показал ли Nafion 212 с 0 мас.% SiO₂ 25 мас.% водопоглощения после выдержки 24 часа в деионизированной воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 with 0 wt% SiO2 show 25 wt% after it was immersed in deionized water at room temperature for 24 hours?",
+          "25 ± 1% is the next concentration, 1 wt% SiO2."
+        ],
+        "wrong_duration": [
+          "Показал ли Nafion 212 с 0 мас.% SiO₂ 24 мас.% водопоглощения после выдержки 48 часов в деионизированной воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 with 0 wt% SiO2 show 24 wt% after it was immersed in deionized water at room temperature for 48 hours?",
+          "The wet-weighing protocol gives 24 h rather than the substituted duration."
+        ],
+        "other_filler": [
+          "Показал ли Nafion 212 с 1 мас.% SiO₂ 25 мас.% водопоглощения после выдержки 24 часа в деионизированной воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 with 1 wt% SiO2 show 25 wt% after it was immersed in deionized water at room temperature for 24 hours?",
+          "The second value is 25 ± 1%, belonging to 1 wt% SiO2."
+        ]
+      }
+    }
+  }
+}

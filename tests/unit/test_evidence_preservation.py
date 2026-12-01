@@ -41,6 +41,26 @@ def test_overlapping_chunk_keeps_the_new_page_and_original_raw_data():
     assert diagnostics['final_kept_chars'] <= diagnostics['original_pool_chars']
 
 
+@pytest.mark.parametrize(('candidate_text', 'candidate_pages', 'duplicate'), [
+    ('Conductivity of hydrated Nafion membranes. Table 2: sample A 1.5 S/cm.', (12, 13), False),
+    ('Table 2: Conductivity of hydrated Nafion membranes. Sample A 1.6 S/cm.', (11, 12), False),
+    ('Other text. Table 2: Conductivity of hydrated Nafion membranes. Sample A 1.5 S/cm.', (10, 12), True),
+    ('Table 2: Conductivity of hydrated Nafion membranes. Sample A 1.5 S/cm.', (12, 13), False),
+])
+def test_table_deduplication_preserves_unique_text_and_page_provenance(candidate_text, candidate_pages, duplicate):
+    table = item('Table 2:\nConductivity of hydrated Nafion membranes. Sample A 1.5 S/cm.',
+                 chunk_id='table', page_start=11, page_end=12, source_type='table')
+    candidate = item(candidate_text, page_start=candidate_pages[0], page_end=candidate_pages[1], source_type='table')
+    kept, display, diagnostics = service._deduplicate_parallel_evidence(
+        [candidate, table], [replace(candidate, text='Earlier excerpt'), replace(table, text='Table excerpt')],
+    )
+    expected = ['one'] if duplicate else ['one', 'table']
+    assert [e.chunk_id for e in kept] == [e.chunk_id for e in display] == expected
+    assert diagnostics['dropped_count'] == int(duplicate)
+    if not duplicate:
+        assert kept[1].text == table.text and kept[1].citation_id == display[1].citation_id == 'E2'
+
+
 @pytest.mark.parametrize('new', [RAW + ' A value is 9.8.', RAW.replace('discussed', 'not discussed')])
 def test_different_number_or_negation_on_same_page_is_not_redundant(new):
     assert call([item(), item(new, chunk_id='two')]) is not None

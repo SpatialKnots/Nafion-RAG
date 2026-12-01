@@ -74,6 +74,7 @@ class SearchFilters:
     text_layer: str | None = None
     tag_type: str | None = None
     tag_value: str | None = None
+    article_ids: tuple[uuid.UUID, ...] | None = None
 
     @classmethod
     def normalize(
@@ -122,6 +123,7 @@ class SearchFilters:
             "text_layer": self.text_layer,
             "tag_type": self.tag_type,
             "tag_value": self.tag_value,
+            "article_ids": [str(article_id) for article_id in self.article_ids] if self.article_ids is not None else None,
         }
         return {key: value for key, value in values.items() if value is not None}
 
@@ -179,6 +181,8 @@ def _blank_to_none(value: str | None) -> str | None:
 def apply_search_filters(statement: Select[Any], filters: SearchFilters) -> Select[Any]:
     if filters.article_id is not None:
         statement = statement.where(Article.id == filters.article_id)
+    if filters.article_ids is not None:
+        statement = statement.where(Article.id.in_(filters.article_ids))
     if filters.library_source_id is not None:
         library_clause = (
             select(LibrarySourceFile.id)
@@ -1226,6 +1230,8 @@ def search_response_to_dict(response: SearchResponse) -> dict[str, object]:
 
 def _index_row_matches_filters(chunk: Chunk, article: Article, filters: SearchFilters) -> bool:
     if filters.article_id is not None and _as_uuid(article.id) != filters.article_id:
+        return False
+    if filters.article_ids is not None and _as_uuid(article.id) not in filters.article_ids:
         return False
     if filters.doi is not None and (article.doi is None or article.doi.lower() != filters.doi.lower()):
         return False

@@ -88,13 +88,12 @@ def test_review_exports_are_exclusive_deterministic_and_reject_input_drift(tmp_p
 
 
 def test_existing_preparation_links_to_recorded_metadata(client, monkeypatch):
-    import app.generation.preparation as service
-    from app.generation import preparation_routes
-    from tests.unit.test_answer_preparation import _settings, setup_service
+    from tests.unit.test_answer_preparation import setup_service
+
     session, item, _ = setup_service(monkeypatch)
-    payload = service.prepare_answer(session, _settings(), 'Conductivity?')
-    monkeypatch.setattr(preparation_routes, 'prepare_api', Mock(return_value=payload))
+    app.dependency_overrides[get_session] = lambda: session
     page = client.post('/ui/answer/prepare', data={'question': 'Conductivity?'})
+    assert page.status_code == 200, page.text
     assert f'/ui/articles/{item.article_id}/bibliography' in page.text
 
 

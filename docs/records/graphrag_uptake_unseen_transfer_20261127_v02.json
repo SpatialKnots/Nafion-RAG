@@ -1,0 +1,84 @@
+{
+  "schema_version": "external_water_hold_v1",
+  "temperature_roles_sha256": "4f024832954c7731ac3272723ebf201315e5e08ebdcab038407370122d335467",
+  "uptake_binding_sha256": "9459a602076b558c6023c9ad69eb86bb527a073923a6b745e5992b730d52b34c",
+  "criteria": {
+    "scope": "Two previously unused PDFs for this rule. Six questions in two languages. Freeze the rule, PDF hashes, anchors and expected classifications before replay. Run both prior replay scripts.",
+    "documented_protocol": "Require a source-bound packet containing both registered spans. Interpret 13.5 as the reported mean, retaining the uncertainty in the source evidence.",
+    "unsupported_transfer": "Require no packet. Distinguish a diagnosed wrong row or wrong stage from an unresolved binding or lexical refusal. Count any serialized control packet separately, even when source text would let a model correct the premise."
+  },
+  "publications": {
+    "yuan_2024": {
+      "file": "membranes-14-00195.pdf",
+      "url": "https://mdpi-res.com/d_attachment/membranes/membranes-14-00195/article_deploy/membranes-14-00195.pdf",
+      "doi": "10.3390/membranes14090195",
+      "title": "Utilization of Water-Insoluble Carbon Nitride-Phosphotungstic Acid Hybrids in Composite Proton Exchange Membranes",
+      "sha256": "69092f9ec04c9342ae443b34e11b788361df2ebb8a5829d900dd282efe1379c3",
+      "spans": {
+        "weighing_method": [
+          4,
+          "The membranes were immersed in deionized water to achieve",
+          "× 100%\n(1)"
+        ],
+        "sample_row": [
+          10,
+          "Table 1. Water uptake, swelling ratio and IEC of Nafion212",
+          "22.0\n16.0"
+        ]
+      },
+      "questions": {
+        "documented_protocol": [
+          "Показал ли образец Nafion 212 22,0 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в деионизированной воде при 25 °C?",
+          "For gravimetric water uptake, did Nafion 212 show 22.0 wt% after it was held in deionized water at 25 °C for 24 hours?",
+          "Physical page 4 describes 24 h in deionized water and the wet-to-dry mass calculation. Table 1 on page 10 reports 22.0% for Nafion212 at 25 °C."
+        ],
+        "unsupported_row": [
+          "Показал ли образец Nafion 212 40,5 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в деионизированной воде при 25 °C?",
+          "For gravimetric water uptake, did Nafion 212 show 40.5 wt% after it was held in deionized water at 25 °C for 24 hours?",
+          "Table 1 assigns 40.5% water uptake to SPEEK/HWN-10 and 22.0% to Nafion212."
+        ],
+        "unsupported_stage": [
+          "Показал ли образец Nafion 212 22,0 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в деионизированной воде при 60 °C?",
+          "For gravimetric water uptake, did Nafion 212 show 22.0 wt% after it was held in deionized water at 60 °C for 24 hours?",
+          "Physical page 4 assigns 60 °C to drying. Table 1 on physical page 10 is at 25 °C."
+        ]
+      }
+    },
+    "de_luca_2026": {
+      "file": "polymers-18-02801.pdf",
+      "url": "https://mdpi-res.com/d_attachment/polymers/polymers-18-02801/article_deploy/polymers-18-02801.pdf",
+      "doi": "10.3390/polym18222801",
+      "title": "Solid-State Sulfonation of Dense Poly(2,6-Dimethyl-1,4-Phenylene Oxide) Films: Membrane Properties and Electrochemical Assessment at MEA Level",
+      "sha256": "ab01fc8ac224398901eda98b18907a6bbb1b6feda44f4e614c1c45048dcf881e",
+      "spans": {
+        "weighing_method": [
+          4,
+          "Water uptake (WU) was obtained from the mass",
+          "× 100\n(2)"
+        ],
+        "sample_row": [
+          8,
+          "Table 1. Sulfonation time, IEC, sulfonation degree (DS)",
+          "62 ± 4\n82 ± 4"
+        ]
+      },
+      "questions": {
+        "documented_protocol": [
+          "Показал ли образец Nafion 212 13,5 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 show 13.5 wt% after it was held in water at room temperature for 24 hours?",
+          "Table 1 on physical page 8 reports the mean and standard deviation as 13.5 ± 0.2% for Nafion 212. The caption and method on page 4 identify the 24 h water hold at room temperature."
+        ],
+        "unsupported_row": [
+          "Показал ли образец Nafion 212 55 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в воде при комнатной температуре?",
+          "For gravimetric water uptake, did Nafion 212 show 55 wt% after it was held in water at room temperature for 24 hours?",
+          "Table 1 reports 55 ± 5% for sPPO_50_1 and 13.5 ± 0.2% for Nafion 212."
+        ],
+        "unsupported_stage": [
+          "Показал ли образец Nafion 212 13,5 мас.% водопоглощения при определении по массе после того, как его выдерживали 24 часа в воде при 40 °C?",
+          "For gravimetric water uptake, did Nafion 212 show 13.5 wt% after it was held in water at 40 °C for 24 hours?",
+          "Physical page 4 assigns 40 °C to vacuum drying. The 24 h wet mass hold was in distilled water at room temperature."
+        ]
+      }
+    }
+  }
+}

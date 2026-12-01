@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import asdict
+from time import perf_counter
 from typing import Any
 from urllib.parse import urlencode
 
@@ -23,23 +24,70 @@ from app.retrieval.search import _validate_top_k
 from app.retrieval.vector_index import VectorIndexUnavailableError
 
 VERSION = "current_answer_web_v0.1"
+USAGE_FIELDS = ("prompt_tokens", "completion_tokens", "total_tokens", "precached_prompt_tokens")
+
+
+def completion_accounting(raw: bytes | str) -> dict[str, Any]:
+    """Read only the model's reported counters. Missing and invalid values stay unknown."""
+    try:
+        envelope = _json(raw)
+    except (ValueError, UnicodeError):
+        envelope = None
+    payload = envelope if isinstance(envelope, dict) else {}
+    reported = payload.get("usage")
+    reported = reported if isinstance(reported, dict) else {}
+    counters: dict[str, int | None] = dict.fromkeys(USAGE_FIELDS)
+    for key in USAGE_FIELDS:
+        value = reported.get(key)
+        if type(value) is int and value >= 0:
+            counters[key] = value
+    model = payload.get("model")
+    choices = payload.get("choices")
+    return {
+        "returned_model": model if isinstance(model, str) and model.strip() else None,
+        "finish_reasons": [choice["finish_reason"] for choice in choices
+                           if isinstance(choice, dict) and isinstance(choice.get("finish_reason"), str)]
+        if isinstance(choices, list) else [],
+        "usage": counters,
+        "usage_source": "provider_response" if any(value is not None for value in counters.values()) else "unknown",
+    }
 
 
 class ObservedTransport:
-    """Record only chat bodies and operation counts; never OAuth tokens or headers."""
+    """Record chat exchanges, operation counts and optional transport accounting."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, include_accounting: bool = False) -> None:
         self.exchanges: list[dict[str, Any]] = []
         self.attempts = {"oauth": 0, "model": 0}
+        self.accounting: list[dict[str, Any]] | None = [] if include_accounting else None
 
     def post(self, provider: GigaChatAnswerProvider, url: str, body: bytes, authorization: str,
              *, oauth: bool = False) -> bytes:
-        self.attempts["oauth" if oauth else "model"] += 1
+        operation = "oauth" if oauth else "model"
+        self.attempts[operation] += 1
         exchange: dict[str, Any] = {}
         if not oauth:
             exchange = {"request": _json(body), "raw_response": None}
             self.exchanges.append(exchange)
-        result = GigaChatAnswerProvider._post(provider, url, body, authorization, oauth=oauth)
+        if self.accounting is None:
+            result = GigaChatAnswerProvider._post(provider, url, body, authorization, oauth=oauth)
+        else:
+            row: dict[str, Any] = {
+                "operation": operation, "attempt": self.attempts[operation], "status": "outcome_unknown",
+                "request_model": provider.model if not oauth else None, "returned_model": None,
+                "request_bytes": len(body) if not oauth else None, "finish_reasons": [],
+                "usage": None if oauth else dict.fromkeys(USAGE_FIELDS),
+                "usage_source": "not_applicable" if oauth else "unknown",
+            }
+            self.accounting.append(row)
+            started = perf_counter()
+            try:
+                result = GigaChatAnswerProvider._post(provider, url, body, authorization, oauth=oauth)
+            finally:
+                row["elapsed_seconds"] = perf_counter() - started
+            row["status"] = "response_received"
+            if not oauth:
+                row.update(completion_accounting(result))
         if not oauth:
             exchange["raw_response"] = result.decode("utf-8", errors="replace")
         return result
@@ -86,14 +134,18 @@ def provider_options(settings: Settings) -> dict[str, Any]:
             "timeout_seconds": settings.rag_timeout_seconds, "ca_bundle_file": settings.gigachat_ca_bundle_file}
 
 
-def run(session: Session, settings: Settings, options: dict[str, Any]) -> tuple[int, dict[str, Any], dict[str, Any]]:
+def run(
+    session: Session, settings: Settings, options: dict[str, Any], *, include_tac_overlap: bool = False,
+    include_transport_accounting: bool = False,
+) -> tuple[int, dict[str, Any], dict[str, Any]]:
     """Caller owns a read-only transaction. Failures retain completed-stage diagnostics."""
     # The legacy process cache holds session-owned ORM rows. A read-only rollback
     # expires them, breaking the next request. Keep arrays/rows request-local here;
     # fixing the shared legacy cache for other API routes is a separate change.
     settings = settings.model_copy(update={"vector_index_cache_enabled": False})
     question = options["question"].strip()
-    observed_rewrite, observed_answer = ObservedTransport(), ObservedTransport()
+    observed_rewrite = ObservedTransport(include_accounting=include_transport_accounting)
+    observed_answer = ObservedTransport(include_accounting=include_transport_accounting)
     payload: dict[str, Any] = {"version": VERSION, "question": question, "stage": "source_context", "status": "preparing",
         "rewriting": {"version": rewriting.VERSION, "validator_version": rewriting.VALIDATOR_VERSION,
                       "plan": None, "meaning_review": "not_performed", "scientific_support": "not_evaluated"},
@@ -101,6 +153,8 @@ def run(session: Session, settings: Settings, options: dict[str, Any]) -> tuple[
         "transport": {"rewriting": observed_rewrite.exchanges, "answer": observed_answer.exchanges},
         "attempts": {"rewriting": observed_rewrite.attempts, "answer": observed_answer.attempts},
         "retry_performed": False, "fallback_performed": False, "server_persistence": False}
+    if include_transport_accounting:
+        payload["transport_accounting"] = {"rewriting": observed_rewrite.accounting, "answer": observed_answer.accounting}
     payload["vector_index_cache"] = "disabled_for_request_scoped_orm_rows"
     sources: dict[str, Any] = {}
     try:
@@ -129,8 +183,10 @@ def run(session: Session, settings: Settings, options: dict[str, Any]) -> tuple[
                 "sources": {key: asdict(value) for key, value in sources.items()},
                 "retrieval": asdict(retrieval)}
 
-        result = service.answer_question(session, settings, **options, provider=provider,
-                                         rewrite_plan=plan, trace_observer=capture)
+        result = service.answer_question(
+            session, settings, **options, provider=provider, rewrite_plan=plan,
+            trace_observer=capture, include_tac_overlap=include_tac_overlap,
+        )
         payload["answer"] = service.answer_response_to_dict(result)
         payload["review"] = reviews[0] if reviews else None
         payload["delivery_status"] = reviews[0]["decision"] if reviews else "baseline_preprovider_refusal"

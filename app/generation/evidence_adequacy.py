@@ -6,6 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Protocol
 
+from app.generation.experimental_context import LITHIUM_BOROHYDRIDE_AMIDE
 from app.generation.relation_requirements import assess_relation_requirements
 from app.generation.required_concepts import RequiredConceptCoverage, assess_required_concepts
 
@@ -20,6 +21,25 @@ DOMAIN_TERM_SYNONYMS = {
     "лучшие": ["best", "highest", "maximum"],
     "пластификаторах": ["plasticiser", "plasticizer", "plasticisers", "plasticizers", "пластификатор"],
     "пластификаторами": ["plasticiser", "plasticizer", "plasticisers", "plasticizers", "пластификатор"],
+}
+RELATION_LEXICAL_ALIASES = {
+    "qens_residence_time": (
+        (r"\bврем(?:я|ена|ени|ен) пребывания\b", r"\bresidence times?\b"),
+        (r"\bквазиупруг\w* рассеяни\w* нейтрон\w*\b", r"\b(?:qens|quasi[- ]?elastic neutron scattering)\b"),
+        (r"\bаморфн\w*\b", r"\bamorphous\b"),
+        (r"\bрасплав\w*\b", r"\b(?:melt|molten)\b"),
+        (r"\bбыстр\w* вращательн\w* компонент\w*\b", r"\b(?:fast rotational component|faster rotations after melting)\b"),
+        (r"\bчадли[-– ]эллиотт\w*\b", r"\bchudley[-– ]elliott\b"),
+        (r"\bмежду скачками\b", r"\bbetween (?:successive )?jumps\b"),
+        (r"\bli4\(bh4\)\(nh2\)3\b", LITHIUM_BOROHYDRIDE_AMIDE),
+    ),
+    "capacity_retention_cycling_regime": (
+        (r"\b(?:сохран\w*|[её]мкост\w*)\b", r"\b(?:capacity retentions?|retain(?:s|ed|ing)?\b[^;!?]{0,60}\bcapacity)\b"),
+        (r"\bцик(?:л|ла|лов|ле|лы)\b", r"\bcycles?\b"),
+        (r"\bмас\.?\s*%\s+модификатор\w*\b", r"\bwt\s*\.?\s*%\s*[-‐‑]?(?:surface[- ]?)?(?:modified|modifier)\b"),
+        (r"\bверхн\w* предел\w*\b", r"\bupper (?:cut[- ]?off|voltage limit)\b"),
+        (r"\bграфит\w*\b", r"\bgraphite\b"),
+    ),
 }
 
 COMMON_QUERY_TERMS = {
@@ -100,8 +120,9 @@ def assess_evidence_adequacy(
     query_terms = _query_terms(question)
     distinctive_terms = distinctive_query_terms(question)
     empty_concept_coverage = _concept_coverage("", concept_terms or {})
-    required_concepts = assess_required_concepts(question, [item.text for item in evidence])
-    relation_requirements = assess_relation_requirements(question, [item.text for item in evidence])
+    texts = [item.text for item in evidence]
+    required_concepts = assess_required_concepts(question, texts)
+    relation_requirements = assess_relation_requirements(question, texts)
     if not evidence:
         return EvidenceAdequacy(
             False, query_terms, distinctive_terms, [], [], 0.0, 0.0, "no_evidence", empty_concept_coverage,
@@ -126,6 +147,9 @@ def assess_evidence_adequacy(
     top_text = evidence[0].text.lower().translate(LIGATURES)
     alias_terms = _supported_query_terms(required_concepts)
     top_alias_terms = _supported_query_terms(assess_required_concepts(question, [evidence[0].text]))
+    relation_alias_terms, top_relation_alias_terms = _supported_relation_aliases(question, texts, relation_requirements)
+    alias_terms.update(relation_alias_terms)
+    top_alias_terms.update(top_relation_alias_terms)
     matched_terms = [
         term for term in distinctive_terms if term_matches_text(term, all_text) or unicodedata.normalize("NFKC", term) in alias_terms
     ]
@@ -173,6 +197,32 @@ def assess_evidence_adequacy(
 
 def _supported_query_terms(coverage: RequiredConceptCoverage) -> set[str]:
     return {term for concept in coverage.matched for alias in coverage.details[concept]["query_aliases"] for term in _query_terms(alias)}
+
+
+def _supported_relation_aliases(
+    question: str, texts: Sequence[str], relations: dict[str, object],
+) -> tuple[set[str], set[str]]:
+    """Credit lexical matches only in fragments that passed the corresponding context check."""
+    details = relations["details"]
+    if not isinstance(details, dict):
+        return set(), set()
+    query = " ".join(unicodedata.normalize("NFKC", question).lower().split())
+    if not re.search("[а-яё]", query):
+        return set(), set()
+    matched: set[str] = set()
+    top_matched: set[str] = set()
+    for relation, aliases in RELATION_LEXICAL_ALIASES.items():
+        indices = details.get(relation, {}).get("matching_evidence_indices", [])
+        if not indices:
+            continue
+        query_aliases = [(en, _query_terms(phrase[0])) for ru, en in aliases for phrase in re.finditer(ru, query)]
+        for index in indices:
+            text = " ".join(unicodedata.normalize("NFKC", texts[index]).lower().translate(LIGATURES).split())
+            terms = {term for en, query_terms in query_aliases if re.search(en, text) for term in query_terms}
+            matched.update(terms)
+            if index == 0:
+                top_matched.update(terms)
+    return matched, top_matched
 
 
 def _query_terms(question: str) -> list[str]:

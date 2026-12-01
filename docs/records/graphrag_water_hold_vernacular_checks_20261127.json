@@ -1,0 +1,59 @@
+{
+  "schema_version": "temperature_article_checks_v1",
+  "temperature_roles_sha256": "05187c2cfecb521957af8a563707e2bce2a944cc7f5d70d73b20c02310036566",
+  "evaluation": {
+    "scope": "Two fresh wording pairs on the same two development PDFs. Fix the questions, source evidence and rule hash before running.",
+    "success": "In article-scoped Russian retrieval and in both languages with the same registered citations, each documented question must pass the temperature-role check with all spans in the packet. Each unsupported transfer must be refused by the temperature-role check.",
+    "limits": "At most ten candidates and 65536 serialized bytes. No generation. Report refusals by their actual reason."
+  },
+  "cases": {
+    "sodium_soaked_duration_supported": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "Натриевые плёнки Nafion замачивали при 25 °C в деионизированной воде на двое суток перед взвешиванием для оценки набухания?",
+      "english": "For the gravimetric swelling test, did the sodium-salt Nafion films soak in deionised water at 25 °C for two days?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "sodium_ion_form_pair",
+      "reference": "Physical page 4 specifies that the films were converted to sodium salt and then immersed in deionized water for 48 h at 25 °C for the weighing-based swelling measurement.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "conversion_and_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "lithium_form_soak_transfer": {
+      "pdf_sha256": "d01917c8214d2d5895e1cd80739a62f7ee22fcb096a3dd1719cb75931d02a8fe",
+      "question": "Литиевые плёнки Nafion замачивали при 25 °C в деионизированной воде на двое суток перед взвешиванием для оценки набухания?",
+      "english": "For the gravimetric swelling test, did the lithium-salt Nafion films soak in deionised water at 25 °C for two days?",
+      "expectation": "unsupported_transfer",
+      "source_group": "sodium_ion_form_pair",
+      "reference": "Physical page 4 links the water hold to conversion to sodium salt. The paragraph does not give these conditions for a lithium form.",
+      "spans": {
+        "swelling_method": [4, "Swelling percentage of different films was evaluated", "on weighing manner."],
+        "conversion_and_hold": [4, "First, the Nafion-based films", "at 25\u0001C."]
+      }
+    },
+    "blend_wet_dry_weights_supported": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "У Cho смесь Nafion с P(VdF-co-HFP) насыщали деионизированной водой при комнатной температуре 3 суток, затем измеряли водопоглощение по разности влажной и сухой масс?",
+      "english": "Did Cho soak the Nafion and P(VdF-co-HFP) blend in deionised water at room temperature for 3 d before measuring water uptake from the difference between wet and dry masses?",
+      "expectation": "documented_scoped_protocol",
+      "source_group": "blend_room_temperature_pair",
+      "reference": "Physical page 3 identifies the blend and states that the samples were equilibrated in deionized water at room temperature for three days and then weighed for water uptake.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    },
+    "blend_numeric_room_temperature_transfer": {
+      "pdf_sha256": "222fa4a5e7922df851ba99606c92d5a3c83e9fe28606d5d461516ecb7db657f9",
+      "question": "У Cho смесь Nafion с P(VdF-co-HFP) насыщали деионизированной водой при 20 °C 3 суток, затем измеряли водопоглощение по разности влажной и сухой масс?",
+      "english": "Did Cho soak the Nafion and P(VdF-co-HFP) blend in deionised water at 20 °C for 3 d before measuring water uptake from the difference between wet and dry masses?",
+      "expectation": "unsupported_transfer",
+      "source_group": "blend_room_temperature_pair",
+      "reference": "The water uptake procedure on physical page 3 specifies room temperature without a numerical temperature.",
+      "spans": {
+        "blend_material": [3, "The blended solution of P(VdF-co-HFP) with the Naﬁon", "ionomer was prepared by the following procedure."],
+        "water_uptake": [3, "The Measurement of Water Uptake", "absorbed by the membrane to the dry membrane."]
+      }
+    }
+  }
+}

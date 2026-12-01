@@ -13,6 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.documents.service import build_pdf_url
+from app.generation import article_discovery
 from app.generation.answer_completeness import family as complete_answer_family
 from app.generation.answer_facts import prepare as prepare_answer_facts
 from app.generation.answer_facts import resolve_selections as resolve_fact_selections
@@ -48,10 +49,16 @@ from app.generation.query_rewriting import validate as validate_rewrite
 from app.generation.reference_quotes import prepare as prepare_reference_quotes
 from app.generation.reference_quotes import resolve_selections
 from app.generation.reference_quotes import validate_complete as validate_reference_quotes
+from app.generation.reviewed_table import ReviewedTable, assess_reviewed_table
 from app.generation.source_role_assembly import has_markers as has_assembly_markers
 from app.generation.source_role_assembly import prepare as prepare_source_assembly
 from app.retrieval.cross_lingual import detect_query_language, glossary_terms_for_concepts
 from app.retrieval.search import SearchFilters, SearchResponse, SearchResult, make_snippet, search_chunks
+from app.retrieval.source_reference import reference
+from app.retrieval.tac import merge as merge_tac_results
+from app.retrieval.tac import search_overlap
+from app.retrieval.tac import shortlist as tac_shortlist
+from app.retrieval.temperature_roles import assess_temperature_roles, plan_temperature_roles
 
 _SWELLING_TABLE_ROWS = (
     ("ацетонитрил", "acetonitrile"),
@@ -77,6 +84,15 @@ class AnswerResponse:
     generation_provider: str
     generation_model: str | None
     metadata: dict[str, object]
+
+
+@dataclass(frozen=True)
+class AnswerEvidenceReplay:
+    """Request-local archived inputs for an explicitly selected offline replay."""
+
+    retrieval: SearchResponse
+    selection_input: list[SearchResult]
+    project: Callable[[list[Evidence], list[Evidence]], tuple[list[Evidence], list[Evidence]]]
 
 
 @dataclass(frozen=True)
@@ -188,6 +204,10 @@ def answer_question(
     provider: AnswerProvider | None = None,
     trace_observer: Callable[[SearchResponse, list[Evidence], dict[str, object]], None] | None = None,
     rewrite_plan: dict[str, Any] | None = None,
+    include_tac_overlap: bool = False,
+    evidence_replay: AnswerEvidenceReplay | None = None,
+    temperature_role_check: bool = False,
+    reviewed_table: ReviewedTable | None = None,
 ) -> AnswerResponse:
     normalized_question = question.strip()
     if not normalized_question:
@@ -200,28 +220,54 @@ def answer_question(
     active_answer_style = normalize_answer_style(answer_style)
     active_answer_language = normalize_answer_language(answer_language)
     rewrite_options: dict[str, Any] = {}
+    discovery_topic = ""
+    general_rewrite = rewrite_plan is not None and active_method == "hybrid_cross_lingual" and reference(normalized_question) is None
     if rewrite_plan is not None:
         validate_rewrite(rewrite_plan, question_body(normalized_question))
         rewrite_options["ranking_question"] = topical(rewrite_plan)
-    retrieval = search_chunks(
+        if general_rewrite and article_discovery.requested(normalized_question):
+            discovery_topic = article_discovery.topic(rewrite_plan["english_question"], rewrite_plan.get("publication_subject"))
+    pool_k = active_top_k
+    if discovery_topic:
+        pool_k = max(active_top_k, min(active_top_k * settings.hybrid_candidate_multiplier, settings.search_max_top_k))
+    search_filters = SearchFilters.normalize(library_source_id=library_source_id)
+    retrieval = evidence_replay.retrieval if evidence_replay is not None else search_chunks(
         session,
         normalized_question,
         active_collection,
-        active_top_k,
+        pool_k,
         method=active_method,
-        filters=SearchFilters.normalize(library_source_id=library_source_id),
+        filters=search_filters,
         settings=settings,
         **rewrite_options,
     )
+    if evidence_replay is None and discovery_topic:
+        article_ids, tac = tac_shortlist(
+            session, settings.data_root, active_collection, search_filters, discovery_topic, article_k=pool_k,
+        )
+        retrieval = article_discovery.select_publications(
+            session, replace(retrieval, metadata={**retrieval.metadata, "tac": tac}),
+            active_collection, search_filters, discovery_topic, article_ids, active_top_k,
+        )
+    elif evidence_replay is None and general_rewrite and rewrite_plan is not None:
+        article_ids, tac = tac_shortlist(session, settings.data_root, active_collection, search_filters, topical(rewrite_plan))
+        if article_ids:
+            scoped = search_chunks(
+                session, rewrite_plan["english_question"], active_collection, active_top_k,
+                method=active_method, filters=replace(search_filters, article_ids=article_ids), settings=settings,
+            )
+            retrieval = merge_tac_results(retrieval, scoped, active_top_k, tac)
+        else:
+            retrieval = replace(retrieval, metadata={**retrieval.metadata, "tac": tac})
     evidence_selection = select_answer_evidence(
         normalized_question,
-        retrieval.results,
+        evidence_replay.selection_input if evidence_replay is not None else retrieval.results,
         additional_queries=[*_cross_lingual_selection_queries(retrieval.metadata),
                             *([topical(rewrite_plan)] if rewrite_plan is not None else [])],
     )
     context_results, context_metadata = complete_context(
         session, normalized_question, active_collection,
-        SearchFilters.normalize(library_source_id=library_source_id), evidence_selection.results,
+        search_filters, evidence_selection.results,
     )
     selected_retrieval = SearchResponse(query=retrieval.query, results=context_results, metadata=retrieval.metadata)
     evidence = _evidence_from_response(selected_retrieval, use_full_text=True)
@@ -233,6 +279,8 @@ def answer_question(
     )
     pre_dedup_evidence, pre_dedup_display = evidence, display_evidence
     evidence, display_evidence, deduplication_metadata = _deduplicate_parallel_evidence(evidence, display_evidence)
+    if evidence_replay is not None:
+        evidence, display_evidence = evidence_replay.project(evidence, display_evidence)
     raw_fact_sources = evidence
     adequacy_evidence = evidence
     transition_metadata = None
@@ -248,7 +296,7 @@ def answer_question(
     )
     if rewrite_plan is not None:
         baseline = adequacy
-        translated = assess_evidence_adequacy(rewrite_plan["english_question"], adequacy_evidence)
+        translated = assess_evidence_adequacy(discovery_topic or rewrite_plan["english_question"], adequacy_evidence)
         allowed = translated.adequate and not baseline.required_concepts.missing and not baseline.relation_requirements["missing"]
         reason = ("missing_required_concepts" if baseline.required_concepts.missing else
                   "missing_relation_context" if baseline.relation_requirements["missing"] else translated.reason)
@@ -414,7 +462,33 @@ def answer_question(
                 adequacy_metadata.update(adequate=True, reason="complete_source_bound_quantitative_facts")
                 base_metadata["source_facts"] = {**quantitative.metadata(), "active": True, "provider_selection_supported": True}
                 base_metadata["citation_language_coverage"] = _citation_language_coverage(display_evidence)
+    temperature_request = plan_temperature_roles(normalized_question) if temperature_role_check else None
+    if temperature_request is not None:
+        role_check = assess_temperature_roles(temperature_request, evidence)
+        adequacy_metadata["temperature_role"] = role_check
+        if not role_check["adequate"]:
+            actual_adequate = False
+            adequacy_metadata.update(adequate=False, reason=role_check["reason"])
+        elif actual_adequate or (adequacy_metadata["reason"] == "insufficient_distinctive_term_coverage"
+                                and not adequacy.required_concepts.missing and not adequacy.relation_requirements["missing"]):
+            actual_adequate = True
+            adequacy_metadata.update(adequate=True, reason=role_check["reason"])
+    table_check = assess_reviewed_table(normalized_question, evidence, reviewed_table) if reviewed_table is not None else None
+    if table_check is not None:
+        adequacy_metadata["reviewed_table"] = table_check
+        if not table_check["adequate"]:
+            actual_adequate = False
+            adequacy_metadata.update(adequate=False, reason=table_check["reason"])
+        elif actual_adequate or (adequacy_metadata["reason"] == "insufficient_distinctive_term_coverage"
+                                and not adequacy.required_concepts.missing and not adequacy.relation_requirements["missing"]):
+            actual_adequate = True
+            adequacy_metadata.update(adequate=True, reason=table_check["reason"])
     if trace_observer is not None:
+        if include_tac_overlap:
+            base_metadata["tac_overlap"] = search_overlap(
+                session, settings.data_root, active_collection, search_filters, retrieval,
+                normalized_question, discovery_topic or rewrite_options.get("ranking_question", ""),
+            )
         trace_observer(deepcopy(retrieval), deepcopy(evidence), deepcopy(base_metadata))
     if not actual_adequate:
         return AnswerResponse(
@@ -624,10 +698,18 @@ def _deduplicate_parallel_evidence(
 
 
 def _find_duplicate_evidence_index(item: Evidence, kept: list[Evidence]) -> int | None:
+    table_text = " ".join(item.text.split()) if item.source_type == "table" else None
     for index, candidate in enumerate(kept):
         if item.chunk_id == candidate.chunk_id:
             return index
         same_article = item.article_id == candidate.article_id
+        if table_text is not None:
+            # Overlapping prose tokens do not establish that table values, headings or footnotes are redundant.
+            if (table_text and same_article and candidate.source_type == "table"
+                    and candidate.page_start <= item.page_start <= item.page_end <= candidate.page_end
+                    and f" {table_text} " in f" {' '.join(candidate.text.split())} "):
+                return index
+            continue
         same_title = item.title is not None and item.title == candidate.title
         if (same_article or same_title) and _text_similarity(item.text, candidate.text) >= 0.82:
             return index

@@ -6,15 +6,25 @@ import hashlib
 import json
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
+from uuid import UUID
 
 import pytest
 from fastapi.testclient import TestClient
 
 from app.core.config import Settings, get_settings
 from app.db.session import get_session
-from app.generation import current_answer, current_answer_routes, query_rewriting, rewrite_context, service
+from app.generation import (
+    article_discovery,
+    current_answer,
+    current_answer_routes,
+    publication_check,
+    query_rewriting,
+    rewrite_context,
+    service,
+)
 from app.generation.gigachat import GigaChatAnswerProvider
 from app.generation.providers import GeneratedClaim, GenerationUnavailableError, ProviderResult
 from app.main import app
@@ -46,11 +56,11 @@ class Session:
 
 
 @pytest.fixture
-def runtime(monkeypatch):
+def runtime(monkeypatch, tmp_path):
     state = {"session": Session(), "posts": [], "searches": [], "english": ENGLISH, "body": BODY,
              "rewrite_error": None, "answer_error": None, "finish": "stop",
              "claim": "Плотность жидкости составляет1.2 г/см³ при25 C.", "answerable": True}
-    settings = Settings(_env_file=None, gigachat_credentials="offline-placeholder")
+    settings = Settings(_env_file=None, data_root=tmp_path, gigachat_credentials="offline-placeholder")
 
     def transport(self, url, body, authorization, *, oauth=False):
         # OAuth/authorization values must never appear in returned diagnostics.
@@ -61,11 +71,16 @@ def runtime(monkeypatch):
         if "english_question" in payload["response_format"]["schema"].get("properties", {}):
             if state["rewrite_error"]:
                 raise state["rewrite_error"]
-            return envelope({"english_question": state["english"], "keywords": []}, finish=state["finish"])
+            result = {"english_question": state["english"], "keywords": []}
+            if "publication_subject" in state:
+                assert "publication_subject" in payload["response_format"]["schema"]["properties"]
+                result["publication_subject"] = state["publication_subject"]
+            return envelope(result, finish=state["finish"])
         if state["answer_error"]:
             raise state["answer_error"]
         return envelope({"answerable": state["answerable"], "claims":
-            [{"text": state["claim"], "citation_ids": ["E1"]}] if state["answerable"] else []})
+            [{"text": state["claim"], "citation_ids": ["E1"]}] if state["answerable"] else []},
+            finish=state.get("answer_finish", "stop"))
 
     def search(*args, **kwargs):
         state["searches"].append((args, kwargs))
@@ -100,6 +115,7 @@ def test_http_runs_rewriting_source_pipeline_answer_and_guard(runtime):
     assert data["review"]["scientific_support"] == "not_evaluated"
     assert data["review"]["native_result"]["claims"][0]["text"] == state["claim"]
     assert data["attempts"] == {"rewriting": {"oauth": 1, "model": 1}, "answer": {"oauth": 1, "model": 1}}
+    assert "transport_accounting" not in data
     assert len(state["posts"]) == 4
     args, kwargs = state["searches"][0]
     assert args[1] == QUESTION and args[3] == 5
@@ -167,6 +183,60 @@ def test_gate_refusal_does_not_spend_answer_call(runtime):
     assert len(state["posts"]) == 2
 
 
+@pytest.mark.parametrize("answer_state", ["normal", "gate_refusal", "transport_failure", "provider_filtered"])
+def test_optional_accounting_preserves_attempts_and_unknown_usage(runtime, monkeypatch, answer_state):
+    client, state = runtime
+
+    def observed_run(*args, **kwargs):
+        return current_answer.run(*args, **kwargs, include_transport_accounting=True)
+
+    monkeypatch.setattr(current_answer_routes, "run", observed_run)
+    original = GigaChatAnswerProvider._post
+
+    def counted_transport(self, url, body, authorization, *, oauth=False):
+        raw = original(self, url, body, authorization, oauth=oauth)
+        if oauth:
+            return raw
+        result = json.loads(raw)
+        result["usage"] = {"prompt_tokens": 17, "completion_tokens": 0, "total_tokens": 17,
+                           "precached_prompt_tokens": True}
+        return json.dumps(result).encode()
+
+    monkeypatch.setattr(GigaChatAnswerProvider, "_post", counted_transport)
+    if answer_state == "gate_refusal":
+        state["body"] = "An unrelated publication about magnetic susceptibility of crystals."
+    elif answer_state == "transport_failure":
+        state["answer_error"] = GenerationUnavailableError("offline answer failure")
+    elif answer_state == "provider_filtered":
+        state["answer_finish"] = "blacklist"
+
+    response = client.post("/answer/current", json={"question": QUESTION})
+    data = response.json()
+    accounting = data["transport_accounting"]
+    assert len(state["posts"]) == (2 if answer_state == "gate_refusal" else 4)
+    for stage, rows in accounting.items():
+        assert len(rows) == sum(data["attempts"][stage].values())
+        for row in rows:
+            assert row["attempt"] == 1 and row["elapsed_seconds"] >= 0
+        if not rows:
+            continue
+        oauth, model = rows
+        assert oauth["operation"] == "oauth" and oauth["usage_source"] == "not_applicable"
+        assert oauth["usage"] is None and oauth["request_bytes"] is None and oauth["returned_model"] is None
+        assert model["operation"] == "model" and model["request_bytes"] > 0
+        if stage == "answer" and answer_state == "transport_failure":
+            assert model["status"] == "outcome_unknown" and model["usage_source"] == "unknown"
+            assert all(value is None for value in model["usage"].values())
+        else:
+            assert model["status"] == "response_received" and model["usage_source"] == "provider_response"
+            assert model["returned_model"] == "offline-GigaChat"
+            assert model["usage"] == {"prompt_tokens": 17, "completion_tokens": 0, "total_tokens": 17,
+                                      "precached_prompt_tokens": None}
+            finish = "blacklist" if stage == "answer" and answer_state == "provider_filtered" else "stop"
+            assert model["finish_reasons"] == [finish]
+    assert "offline-private-token" not in response.text and "offline-placeholder" not in response.text
+
+
 def test_guard_withholds_but_keeps_native_result(runtime):
     client, state = runtime
     state.update(english="What is the energy density?", claim="Energy density731Wh/kg.",
@@ -185,6 +255,9 @@ def test_ui_posts_use_same_pipeline_and_show_pdf_source_links(runtime, route):
     assert ENGLISH in response.text and "/articles/" + ARTICLE + "/pdf" in response.text
     assert "Constructed liquid" in response.text
     assert "Исходный результат модели" in response.text
+    assert '<pre class="source-exact">' in response.text
+    assert "Решение о выдаче" in response.text
+    assert "Запросов к модели для ответа:</strong> 1" in response.text
     assert len(state["posts"]) == 4
 
 
@@ -233,6 +306,18 @@ def test_v02_rejections_match_archived_validator(question, english):
             module.parse_response(envelope({"english_question": english}), question, CONTEXT)
 
 
+def test_web_rewrite_preserves_decimal_formulation_identifier():
+    question = "Какие коэффициенты самодиффузии Li⁺ и PF₆⁻ измерены для FDH-1.35M-LiPD при 25 °C?"
+    english = "What self-diffusion coefficients of Li⁺ and PF₆⁻ were measured for FDH-1.35M-LiPD at 25 °C?"
+    assert query_rewriting.identifiers(question) == ["Li⁺", "PF₆⁻", "FDH-1.35M-LiPD", "C"]
+    plan = query_rewriting.parse_response(envelope({"english_question": english}), question, None)
+    assert query_rewriting.validate(plan, question)["english_question"] == english
+
+    altered = english.replace("1.35M", "1.35 M")
+    with pytest.raises(ValueError, match=r"Locked identifier lost: FDH-1\.35M-LiPD"):
+        query_rewriting.parse_response(envelope({"english_question": altered}), question, None)
+
+
 def test_archived_thirty_rewrites_parse_identically_without_model():
     root = Path("output/fan_doi_besenhard_rewriting_20261113")
     if not root.exists():
@@ -249,7 +334,7 @@ def test_archived_thirty_rewrites_parse_identically_without_model():
         assert query_rewriting.validate(deepcopy(plan), question) == archived.validate(deepcopy(plan), question)
 
 
-def test_request_local_rewriting_isolated_across_parallel_answers(monkeypatch):
+def test_request_local_rewriting_isolated_across_parallel_answers(monkeypatch, tmp_path):
     seen = []
 
     def search(session, question, *args, **kwargs):
@@ -259,7 +344,7 @@ def test_request_local_rewriting_isolated_across_parallel_answers(monkeypatch):
     monkeypatch.setattr(service, "search_chunks", search)
     monkeypatch.setattr(service, "complete_context", lambda s, q, c, f, rows: (rows, None))
     baseline_rank = search_module.rank_context
-    settings = Settings(_env_file=None)
+    settings = Settings(_env_file=None, data_root=tmp_path)
 
     def call(index):
         question = QUESTION + " " + str(index)
@@ -285,6 +370,215 @@ def test_baseline_service_does_not_receive_rewrite_options(runtime, monkeypatch)
     service.answer_question(Session(), Settings(_env_file=None), ENGLISH, provider=Provider())
     assert "ranking_question" not in state["searches"][0][1]
     assert not state["posts"]
+
+
+def test_tac_adds_scoped_chunks_and_keeps_the_leading_global_hit(runtime, monkeypatch):
+    client, state = runtime
+    tac_article = UUID("00000000-0000-0000-0000-000000000010")
+    tac_chunk = "00000000-0000-0000-0000-000000000011"
+    mock_search = service.search_chunks
+
+    def shortlist(session, data_root, collection, filters, query):
+        assert filters.library_source_id == UUID(LIBRARY)
+        assert ENGLISH in query
+        return (tac_article,), {"status": "ranked"}
+
+    def search(*args, **kwargs):
+        result = mock_search(*args, **kwargs)
+        filters = kwargs["filters"]
+        assert filters.library_source_id == UUID(LIBRARY)
+        if filters.article_ids:
+            assert filters.article_ids == (tac_article,)
+            return replace(result, results=[
+                replace(result.results[0], article_id=str(tac_article), chunk_id=tac_chunk),
+            ])
+        return result
+
+    monkeypatch.setattr(service, "tac_shortlist", shortlist)
+    monkeypatch.setattr(service, "search_chunks", search)
+    response = client.post("/answer/current", json={"question": QUESTION, "library_source_id": LIBRARY})
+    assert response.status_code == 200, response.text
+    retrieval = response.json()["preparation"]["retrieval"]
+    assert [item["article_id"] for item in retrieval["results"]] == [ARTICLE, str(tac_article)]
+    assert retrieval["metadata"]["tac"]["added_chunk_ids"] == [tac_chunk]
+    assert len(state["posts"]) == 4
+
+
+@pytest.mark.parametrize(("answerable", "finish"), [(False, "stop"), (True, "stop"), (False, "blacklist")])
+def test_publication_discovery_limits_works_and_checks_each_candidate(runtime, monkeypatch, answerable, finish):
+    client, state = runtime
+    question = "В каких статьях есть данные о степени набухания Li-Nafion?"
+    state.update(english="In which articles are there data on the degree of swelling of Li-Nafion?",
+                 answerable=answerable, answer_finish=finish, claim="В работе приведены данные о набухании Li-Nafion.")
+    second = UUID("00000000-0000-0000-0000-000000000021")
+    unrelated = UUID("00000000-0000-0000-0000-000000000022")
+
+    def shortlist(session, data_root, collection, filters, query, *, article_k):
+        assert filters.library_source_id == UUID(LIBRARY)
+        assert query == "swelling li-nafion"
+        assert article_k == 10
+        return (second, unrelated), {"status": "ranked"}
+
+    def source(article_id, chunk_id, text):
+        article = SimpleNamespace(id=article_id, title=f"Work {article_id}", doi=None)
+        chunk = SimpleNamespace(id=UUID(int=chunk_id), text=text, page_start=2, page_end=3,
+                                source_type="main_text", text_layer="original")
+        return chunk, article
+
+    def execute(statement):
+        if "FROM chunks" not in str(statement):
+            return state["session"].statements.append(str(statement))
+        values = statement.compile().params.values()
+        assert UUID(LIBRARY) in values
+        assert [UUID(ARTICLE), second, unrelated] in values
+        return [
+            source(UUID(ARTICLE), 31, "Li-Nafion swelling is discussed."),
+            source(UUID(ARTICLE), 32, "We measured Li-Nafion swelling of 45% in sulfolane at 25 °C."),
+            source(second, 33, "Степень набухания мембраны Нафион-Li+ в этиленкарбонате составила 55%."),
+            source(unrelated, 34, "The swelling of an unrelated polymer is 30%."),
+        ]
+
+    monkeypatch.setattr(service, "tac_shortlist", shortlist)
+    monkeypatch.setattr(state["session"], "execute", execute)
+    response = client.post("/ui/answer/current/result", data={
+        "question": question, "library_source_id": LIBRARY, "top_k": 2,
+    })
+    assert response.status_code == (502 if finish == "blacklist" else 200), response.text
+    heading = "<h2>Поиск по публикациям · отобрано 2</h2>"
+    assert heading in response.text
+    if finish == "blacklist":
+        assert "Запрос отклонён тематическим фильтром" in response.text
+        assert "Evidence-based answer" not in response.text
+    else:
+        assert response.text.index(heading) < response.text.index("Evidence-based answer")
+        assert ("Ответ не сформирован." in response.text) is not answerable
+    assert ("Процитировано в ответе" in response.text) is answerable
+    assert f"/articles/{second}/pdf" in response.text
+    assert response.text.count('action="/ui/answer/current/publication/check"') == 2
+    assert "Проверить работу" in response.text
+    assert str(UUID(int=32)) in response.text
+    assert str(UUID(int=31)) not in response.text
+    assert len(state["posts"]) == 4
+    assert b"assess each supplied work separately" in state["posts"][-1][1]
+
+
+@pytest.mark.parametrize("publication_subject", [None, "Nafion"])
+def test_publication_discovery_matches_mentions_without_measurements(runtime, monkeypatch, publication_subject):
+    client, state = runtime
+    state.update(english="In which articles are there mentions of Nafion?", claim="В статье упоминается Nafion.")
+    if publication_subject is not None:
+        state["publication_subject"] = publication_subject
+    article = SimpleNamespace(id=UUID(ARTICLE), title="Membrane reference", doi=None)
+    chunk = SimpleNamespace(id=UUID(int=40), text="Nafion was listed among the commercial membranes.",
+                            page_start=1, page_end=1, source_type="main_text", text_layer="original")
+    execute_original = state["session"].execute
+    monkeypatch.setattr(state["session"], "execute",
+                        lambda statement: [(chunk, article)] if "FROM chunks" in str(statement) else execute_original(statement))
+    response = client.post("/answer/current", json={"question": "В каких статьях есть упоминания о Nafion?"})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["status"] == "answered"
+    assert data["preparation"]["retrieval"]["metadata"]["article_discovery"]["topic"] == "nafion"
+    assert [item["article_id"] for item in data["answer"]["citations"]] == [ARTICLE]
+    assert b"When the question asks for mentions" in state["posts"][-1][1]
+
+
+@pytest.mark.parametrize(("english", "expected"), [
+    ("In which works are there incidental references to Nafion?", "nafion"),
+    ("In which studies are there observations concerning Li-Nafion swelling?", "li-nafion swelling"),
+    ("Which papers quantify Li-Nafion conductivity?", "li-nafion conductivity"),
+    ("Which articles contain experimental evidence about electrolyte conductivity?", "conductivity"),
+    ("Which papers report the degree of polymerization of Nafion?", "degree polymerization nafion"),
+])
+def test_archived_publication_questions_extract_subject_by_structure(english, expected):
+    assert article_discovery.topic(english) == expected
+
+
+def test_publication_subject_rejects_dropped_constraints_and_new_terms():
+    question = "В каких статьях изучали проводимость Li-Nafion в EC при 40 °C?"
+    english = "Which articles studied the conductivity of Li-Nafion in EC at 40 °C?"
+    for subject in ("conductivity of Li-Nafion", "conductivity of Li-Nafion in EC at 50 °C"):
+        plan = query_rewriting.normalize({"english_question": english, "publication_subject": subject}, question, None)
+        assert "publication_subject" not in plan
+        assert plan["normalization_diagnostics"] == [{"reason": "invalid_publication_subject_ignored"}]
+        assert article_discovery.topic(english) == "conductivity li-nafion"
+    subject = "conductivity of Li-Nafion in EC at 40 °C"
+    plan = query_rewriting.normalize({"english_question": english, "publication_subject": subject}, question, None)
+    assert query_rewriting.validate(plan, question)["publication_subject"] == subject
+
+
+@pytest.mark.parametrize(("case", "status", "calls"), [
+    ("supported", "supported", 2),
+    ("unknown_id", "quote_unverified", 2),
+    ("inconsistent_verdict", "quote_unverified", 2),
+    ("filtered", "filtered", 2),
+    ("outside_library", "missing", 0),
+    ("no_pages", "no_pages", 0),
+    ("missing_pair", "insufficient", 0),
+])
+def test_publication_check_is_scoped_and_preserves_raw_pdf_quote(runtime, monkeypatch, tmp_path, case, status, calls):
+    client, state = runtime
+    pdf = tmp_path / "selected.pdf"
+    pdf.write_bytes(b"synthetic source bytes")
+    article = SimpleNamespace(id=UUID(ARTICLE), title="Source work", checksum_sha256=hashlib.sha256(pdf.read_bytes()).hexdigest())
+    raw = "Figure 5. Swelling of Li-Nafion mem-\nbranes varied from 60 to 82.2%."
+
+    def scoped_article(statement):
+        assert "library_source_files" in str(statement)
+        assert UUID(LIBRARY) in statement.compile().params.values()
+        assert UUID(ARTICLE) in statement.compile().params.values()
+        return None if case == "outside_library" else article
+
+    execute_original = state["session"].execute
+
+    def execute(statement):
+        if "FROM pages" not in str(statement):
+            return execute_original(statement)
+        assert UUID(ARTICLE) in statement.compile().params.values()
+        if case == "no_pages":
+            return [(1, "original", "Unrelated polymer.")]
+        return [(5, "original", raw), *[(n, "original", "Swelling of Li-Nafion was studied.") for n in (2, 3, 4)]]
+
+    requests = []
+
+    def post(self, url, body, authorization, *, oauth=False):
+        requests.append(oauth)
+        if oauth:
+            return b'{"access_token":"offline-token"}'
+        request = json.loads(body)
+        packet = json.loads(request["messages"][1]["content"])
+        assert [item["pdf_page"] for item in packet["fragments"]] == [5, 2, 3]
+        assert packet["fragments"][0]["text"] == raw
+        schema = request["response_format"]["schema"]
+        assert schema["properties"]["fragment_id"]["enum"] == ["", "F1", "F2", "F3"]
+        verdict = "insufficient" if case == "inconsistent_verdict" else "supported"
+        fragment_id = "F999" if case == "unknown_id" else "F1"
+        return envelope({"verdict": verdict, "fragment_id": fragment_id}, finish="blacklist" if case == "filtered" else "stop")
+
+    monkeypatch.setattr(state["session"], "scalar", scoped_article, raising=False)
+    monkeypatch.setattr(state["session"], "execute", execute)
+    monkeypatch.setattr(publication_check, "resolve_article_pdf", lambda *args: SimpleNamespace(path=pdf))
+    monkeypatch.setattr(GigaChatAnswerProvider, "_post", post)
+    question = ("В каких работах приведены данные обеих ячеек Li‖LiCoO₂ и Li‖Cu?"
+                if case == "missing_pair" else "В каких статьях есть данные о набухании Li-Nafion?")
+    response = client.post("/ui/answer/current/publication/check", data={
+        "article_id": ARTICLE, "library_source_id": LIBRARY, "collection": "literature",
+        "question": question, "topic": "swelling li-nafion",
+    })
+    assert len(requests) == calls
+    if status == "missing":
+        assert response.status_code == 404
+        return
+    assert f'data-publication-status="{status}"' in response.text
+    assert response.status_code == (502 if status == "filtered" else 200)
+    if case == "missing_pair":
+        assert "по обеим указанным ячейкам" in response.text
+    if status == "supported":
+        assert "mem-\nbranes varied from 60 to 82.2%" in response.text
+        assert 'data-fragment-id="F1" data-source-start="0"' in response.text
+        assert f"/articles/{ARTICLE}/pdf?layer=original#page=5" in response.text
+    else:
+        assert "<blockquote" not in response.text
 
 
 def test_request_local_selection_and_adequacy_match_archived_adapter(runtime):

@@ -68,7 +68,8 @@ def _article_metadata(session: Session, evidence: list[Evidence]) -> tuple[dict[
 
 def prepare_answer(session: Session, settings: Settings, question: str, *, collection: str = 'literature',
                    top_k: int = 5, method: str = 'hybrid_cross_lingual', answer_style: str = 'claims',
-                   answer_language: str = 'auto', library_source_id: UUID | None = None) -> dict[str, Any]:
+                   answer_language: str = 'auto', library_source_id: UUID | None = None,
+                   include_tac_overlap: bool = False) -> dict[str, Any]:
     """Requires a fresh PostgreSQL session; read-only transaction errors propagate.
 
     This endpoint constructs no external API request and loads no generation
@@ -85,7 +86,7 @@ def prepare_answer(session: Session, settings: Settings, question: str, *, colle
         try:
             response = answer_question(session, settings, question, collection=collection, top_k=top_k, method=method,
                 answer_style=answer_style, answer_language=answer_language, library_source_id=library_source_id,
-                provider=_NoGenerationProvider(), trace_observer=observe)
+                provider=_NoGenerationProvider(), trace_observer=observe, include_tac_overlap=include_tac_overlap)
             if response.status != 'insufficient_evidence':
                 raise ValueError('Unexpected answer preparation return before generation')
             baseline_allowed = False
