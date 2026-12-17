@@ -36,6 +36,8 @@ class Settings(BaseSettings):
     rag_top_k: int = Field(default=5, ge=1)
     rag_max_claims: int = Field(default=5, ge=1)
     rag_methods_identity_policy: Literal["disabled", "ordered_methods_identity_v0.2"] = "disabled"
+    rag_table_explanation_retention: bool = False
+    rag_drying_duration_observation: bool = True
     rag_optimized_prepare_snapshot: Path | None = None
     gigachat_credentials: str = Field(default="", repr=False)
     gigachat_scope: str = "GIGACHAT_API_PERS"

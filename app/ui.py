@@ -32,7 +32,7 @@ from app.db.session import get_session
 from app.documents.context import ContextNotFoundError, get_chunk_context, get_page_range_context
 from app.documents.service import PageEvidenceNotFoundError, build_pdf_url
 from app.facts.service import list_structured_facts, structured_fact_summary, structured_fact_to_response
-from app.generation.presentation import PresentationSource, capture_sources
+from app.generation.presentation import AnswerTable, PresentationSource, capture_sources
 from app.generation.presentation_context import display_excerpt, mixture_scope_notes
 from app.generation.providers import Evidence, GenerationOutputError, GenerationUnavailableError
 from app.generation.scientific_display import scientific_text
@@ -205,6 +205,25 @@ def _linked_answer_text(answer: str, citations: list[dict[str, object]]) -> str:
     return "".join(parts)
 
 
+def _answer_table_html(table: AnswerTable, pdf_url: str) -> str:
+    headers = [f"<th scope='col'>{_html(table.row_header)}</th>"]
+    for label, unit in table.columns:
+        unit_html = f"<span class='answer-table-unit'>{_html(unit)}</span>" if unit else ""
+        headers.append(f"<th scope='col'>{_html(label)}{unit_html}</th>")
+    rows = []
+    for label, *values in table.rows:
+        cells = "".join(f"<td>{_html(value)}</td>" for value in values)
+        rows.append(f"<tr><th scope='row'>{_html(label)}</th>{cells}</tr>")
+    return (
+        f"<h2 class='answer-table-caption' id='answer-table-caption'>{_html(table.caption)}</h2>"
+        "<div class='answer-table-scroll' role='region' aria-labelledby='answer-table-caption' tabindex='0'>"
+        "<table class='answer-table' aria-labelledby='answer-table-caption'>"
+        f"<thead><tr>{''.join(headers)}</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        f"<p class='answer-table-source'><a href='{_html(pdf_url)}' data-citation-id='{_html(table.citation_id)}' "
+        f"target='_blank' rel='noopener'>Таблица в PDF · стр. {table.page}</a></p>"
+    )
+
+
 def _citation_label(citation: dict[str, object]) -> str:
     title = str(citation.get("title") or "Название неизвестно")
     start, end = citation.get("page_start"), citation.get("page_end")
@@ -305,7 +324,13 @@ def _highlighted_text(text: str, highlights: object) -> str:
     return "".join(parts)
 
 
-def _layout(title: str, body: str) -> HTMLResponse:
+def _layout(title: str, body: str, *, libraries: list[LibrarySource] | None = None) -> HTMLResponse:
+    library_options = ""
+    if libraries is not None:
+        library_options = "".join(
+            f'<button type="button" data-library-id="{_html(source.id)}">{_html(source.name)}</button>'
+            for source in libraries
+        ) or '<a href="/ui/libraries">Добавить библиотеку</a>'
     css = """
     :root {
       color-scheme: light;
@@ -368,7 +393,7 @@ def _layout(title: str, body: str) -> HTMLResponse:
     .sidebar-card small { display:block; color:#5DE1DF; font-size:10px; font-weight:700; text-transform:uppercase; margin-bottom:8px; }
     .sidebar-card strong { display:block; font-size:15px; font-weight:500; }
     .library-switch { position:relative; }
-    .library-switch button {
+    .library-switch > button {
       width:100%; display:grid; grid-template-columns:24px minmax(0, 1fr); gap:8px; align-items:center;
       background:transparent; border:0; color:#fff; padding:4px; text-align:left;
     }
@@ -376,11 +401,16 @@ def _layout(title: str, body: str) -> HTMLResponse:
     .library-menu {
       display:none; position:absolute; left:0; right:0; bottom:calc(100% + 8px); z-index:5;
       border:1px solid rgba(145,222,219,.38); border-radius:8px; background:#102C39; padding:6px;
-      box-shadow:0 10px 24px rgba(16,44,57,.24);
+      box-shadow:0 10px 24px rgba(16,44,57,.24); max-height:50vh; overflow-y:auto;
     }
     .library-switch.open .library-menu { display:grid; gap:4px; }
-    .library-menu a { color:#EAFBFC; text-decoration:none; padding:7px 8px; border-radius:6px; overflow-wrap:anywhere; }
-    .library-menu a:hover, .library-menu a:focus { background:#365B6D; }
+    .library-menu a, .library-menu button {
+      color:#EAFBFC; text-decoration:none; padding:7px 8px; border-radius:6px; overflow-wrap:anywhere;
+    }
+    .library-menu button { background:transparent; border:0; text-align:left; }
+    .library-menu a:hover, .library-menu button:hover, .library-menu a:focus, .library-menu button:focus {
+      background:#365B6D;
+    }
     main { min-width:0; padding:16px 12px 40px; max-width: none; margin: 0; }
     h1 { font-size: 28px; line-height:1.1; margin: 0 0 6px; color:#213846; }
     h2 { font-size: 17px; margin: 22px 0 8px; }
@@ -401,6 +431,17 @@ def _layout(title: str, body: str) -> HTMLResponse:
     .status-pill.ok { border-color:#B8DCC7; color:var(--ok); background:#F4FBF7; }
     .status-pill.warn { border-color:#E5C6B1; color:var(--warn); background:#FFF8F3; }
     .citation-chip { border-color:#B9DADC; background:#F2FBFB; color:#155E63; font-weight:600; }
+    .tac-overlap { margin:12px 0; }
+    .tac-overlap h2 { margin-top:0; }
+    .tac-term-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(min(100%, 230px), 1fr)); gap:8px; align-items:start; }
+    .tac-term { min-width:0; padding:8px 10px; border:1px solid #B9DADC; border-radius:8px; background:#F2FBFB; }
+    .tac-term summary { cursor:pointer; overflow-wrap:anywhere; }
+    .tac-term-meta { display:flex; flex-wrap:wrap; gap:5px; align-items:center; margin:4px 0 0 16px; }
+    .tac-term-meta abbr { padding:0 4px; border-radius:3px; background:#DCEFEF; color:#155E63; font-weight:bold; }
+    .tac-term-meta small { color:var(--muted); }
+    .tac-term ul { margin:8px 0 0; padding-left:18px; }
+    .tac-term li + li { margin-top:6px; }
+    .tac-source-links { display:flex; flex-wrap:wrap; gap:4px 12px; }
     .claim-card {
       position:relative; border:0; border-radius:0; padding:0 0 18px 34px; background:transparent; margin:0;
     }
@@ -483,6 +524,9 @@ def _layout(title: str, body: str) -> HTMLResponse:
     button { background:#203B4A; color:#fff; border-color:#203B4A; font-weight:700; }
     form { display:flex; gap:8px; flex-wrap:wrap; align-items:end; margin-bottom:14px; }
     form[data-async-result] { display:block; }
+    form[data-publication-check] { display:block; margin:6px 0 12px; }
+    form[data-publication-check] button { font-size:.9em; }
+    [data-publication-check-result] p { margin:6px 0; }
     form label { max-width:100%; min-width:0; }
     form.stack { display:block; }
     form.stack label { display:block; margin:0 0 10px; }
@@ -514,6 +558,22 @@ def _layout(title: str, body: str) -> HTMLResponse:
       font-size:16px; line-height:1.55; font-weight:600; margin:0 0 24px; color:#213846;
       white-space:pre-wrap; overflow-wrap:break-word;
     }
+    .answer-table-scroll, .answer-citations-scroll { max-width:100%; overflow-x:auto; }
+    .answer-table { border-collapse:separate; border-spacing:0; font-size:.875rem; line-height:1.35; }
+    .answer-card > .answer-table-caption { font-size:1rem; font-weight:750; margin:0 0 10px; }
+    .answer-table thead th { background:#EAF3F6; color:var(--graphite); }
+    .answer-table tbody tr:nth-child(even) { background:#F4F8FA; }
+    .answer-table th, .answer-table td { padding:9px 10px; vertical-align:middle; }
+    .answer-table th:first-child {
+      position:sticky; left:0; z-index:1; min-width:6.5rem; background:var(--paper); border-right:1px solid var(--line);
+    }
+    .answer-table thead th:first-child { background:#EAF3F6; }
+    .answer-table tbody tr:nth-child(even) th { background:#F4F8FA; }
+    .answer-table tbody tr:last-child > * { border-bottom:0; }
+    .answer-table td { text-align:right; white-space:nowrap; font-variant-numeric:tabular-nums; }
+    .answer-table-unit { display:block; font-size:.8rem; font-weight:400; margin-top:3px; white-space:nowrap; }
+    .answer-table-source { font-size:.875rem; margin:9px 0 18px; }
+    .answer-table-followup { margin:0 0 16px; }
     .citation-chip { border-radius:7px; }
     .start-page {
       min-height:calc(100vh - 68px); display:grid; align-content:start; gap:28px;
@@ -563,23 +623,6 @@ def _layout(title: str, body: str) -> HTMLResponse:
       width:min(1320px, 100%); margin:18px auto 0; text-align:left;
     }
     .start-result:empty { display:none; }
-    .start-thread {
-      width:min(620px, 100%); margin:16px auto 0; display:grid; grid-template-columns:repeat(4, minmax(0, 1fr));
-      gap:0; align-items:center; color:var(--slate); font-size:12px; font-weight:700; text-transform:uppercase;
-    }
-    .start-thread span {
-      position:relative; display:grid; place-items:center; min-height:34px; border:1px solid var(--line);
-      background:var(--paper);
-    }
-    .start-thread span + span { border-left:0; }
-    .start-thread span + span::before {
-      content:""; position:absolute; left:-14px; top:50%; width:28px; height:3px; background:var(--aqua);
-      transform:translateY(-50%);
-    }
-    .start-thread span:last-child::after {
-      content:""; position:absolute; right:-6px; top:50%; width:12px; height:12px; border-radius:50%;
-      background:var(--coral); transform:translateY(-50%);
-    }
     .dashboard-section { width:min(1180px, 100%); margin:0 auto; }
     .dashboard-section > h2 { color:var(--graphite); }
     .home-summary {
@@ -609,10 +652,6 @@ def _layout(title: str, body: str) -> HTMLResponse:
       .start-search-row { grid-template-columns:1fr 46px; }
       .start-search-row button[type="submit"] { grid-column:1 / -1; }
       .advanced-grid { grid-template-columns:1fr 1fr; }
-      .start-thread { grid-template-columns:1fr; }
-      .start-thread span + span { border-left:1px solid var(--line); border-top:0; }
-      .start-thread span + span::before { display:none; }
-      .start-thread span:last-child::after { right:12px; }
     }
     """
     nav_items = (
@@ -652,7 +691,7 @@ def _layout(title: str, body: str) -> HTMLResponse:
     <button type="button" data-library-toggle aria-expanded="false">
       <span class="library-plus">+</span><strong data-current-library>Evidence library</strong>
     </button>
-    <div class="library-menu" data-library-menu></div>
+    <div class="library-menu" data-library-menu>{library_options}</div>
   </div>
 </aside>
 <main>{body}</main>
@@ -691,14 +730,26 @@ def _library_switch_script() -> str:
         try { return JSON.parse(sessionStorage.getItem(currentKey) || 'null'); } catch (_) { return null; }
       })();
       const cookieId = read('ariadne_library_id');
+      const homeForm = document.querySelector('.start-search');
+      const homeOptions = [...menu.querySelectorAll('button[data-library-id]')];
       let items = loadList();
       if (current && current.id) {
         items = [...items.filter((item) => item.id !== current.id), current];
         saveList(items);
       }
       const active = current || items.find((item) => item.id === cookieId) || items[items.length - 1];
-      if (active && active.name) label.textContent = active.name;
+      const selectHomeLibrary = (option) => {
+        homeForm.elements.namedItem('library_source_id').value = option.dataset.libraryId;
+        label.textContent = option.textContent;
+      };
+      if (homeForm) {
+        const selected = homeOptions.find((option) => option.dataset.libraryId === (active && active.id));
+        if (selected) selectHomeLibrary(selected);
+      } else if (active && active.name) {
+        label.textContent = active.name;
+      }
       const render = () => {
+        if (homeForm) return;
         const latest = loadList();
         menu.innerHTML = latest.length
           ? latest.map((item) => '<a href="/ui/libraries?library_id=' + encodeURIComponent(item.id) +
@@ -714,10 +765,18 @@ def _library_switch_script() -> str:
       menu.addEventListener('click', (event) => {
         const target = event.target;
         if (!(target instanceof HTMLElement) || !target.dataset.libraryId) return;
-        const item = loadList().find((value) => value.id === target.dataset.libraryId);
+        const item = homeForm
+          ? {id: target.dataset.libraryId, name: target.textContent}
+          : loadList().find((value) => value.id === target.dataset.libraryId);
         if (item) {
           sessionStorage.setItem(currentKey, JSON.stringify(item));
           write('ariadne_library_id', item.id);
+          if (homeForm) {
+            selectHomeLibrary(target);
+            switcher.classList.remove('open');
+            toggle.setAttribute('aria-expanded', 'false');
+            toggle.focus();
+          }
         }
       });
       document.querySelectorAll('form[data-library-scoped]').forEach((form) => {
@@ -773,10 +832,9 @@ def dashboard(session: SessionDep) -> HTMLResponse:
         <h1 id="start-title">ARIADNE Research Workbench</h1>
         <p class="page-kicker">Ask a literature question and trace the answer to source fragments and the original PDF.</p>
         <p><a href="/ui/answer/prepare">Проверить источники без генерации ответа</a></p>
-        <p><a href="/ui/answer/current">Текущий путь: rewriting → источники → GigaChat → проверка выдачи</a>.
-        До двух запросов к модели при отправке. Научная корректность не установлена.</p>
         <form class="start-search" method="post" action="/ui/answer/current"
-              data-async-result="/ui/answer/current/result" data-library-scoped>
+              data-async-result="/ui/answer/current/result">
+          <input type="hidden" name="library_source_id" value="">
           <div class="start-search-row">
             <input name="question" value="" placeholder="Ask for a literature review" aria-label="Question" autofocus>
             <input class="advanced-toggle" id="start-answer-options" type="checkbox" aria-label="Show answer parameters">
@@ -797,15 +855,14 @@ def dashboard(session: SessionDep) -> HTMLResponse:
                   <option value="auto">auto</option>
                   <option value="en">en</option>
                 </select></label>
-                <label>Top K<input name="top_k" type="number" value="5" min="1"></label>
+                <label title="Лимит публикаций для вопросов «В каких статьях…?», иначе лимит фрагментов">Top K
+                  <input name="top_k" type="number" value="5" min="1">
+                </label>
               </div>
             </div>
           </div>
         </form>
         <div class="start-result" id="home-answer-result" aria-live="polite"></div>
-        <div class="start-thread" aria-label="Evidence path">
-          <span>Question</span><span>Retrieve</span><span>Review</span><span>Original PDF</span>
-        </div>
         {_answer_progress_script("home-answer-result")}
       </section>
       <section class="home-summary" aria-label="Состояние библиотеки">
@@ -815,12 +872,15 @@ def dashboard(session: SessionDep) -> HTMLResponse:
       </section>
     </div>
     """
-    return _layout("Dashboard", body)
+    return _layout("Dashboard", body, libraries=list_library_sources(session))
 
 
 def _answer_payload_panel(payload: dict[str, Any], question: str,
-                          presentation_sources: dict[str, PresentationSource] | None = None) -> str:
+                          presentation_sources: dict[str, PresentationSource] | None = None, *,
+                          answer_table: AnswerTable | None = None) -> str:
     status_class = "ok" if payload.get("status") == "answered" else "warn"
+    answer_status = ("Ответ получен. Научная корректность и полнота не установлены."
+                     if status_class == "ok" else "Ответ не сформирован.")
     answer = payload.get("answer")
     metadata = payload.get("metadata", {})
     adequacy = metadata.get("evidence_adequacy") if isinstance(metadata, dict) else None
@@ -974,7 +1034,10 @@ def _answer_payload_panel(payload: dict[str, Any], question: str,
         if article_id and chunk_id:
             links.append(_context_link(str(article_id), str(chunk_id), evidence_text, "Evidence", "phrase"))
             links.append(_context_link(str(article_id), str(chunk_id), question))
-        if article_id:
+        pdf_url = citation.get("pdf_page_url")
+        if isinstance(pdf_url, str) and pdf_url.strip():
+            links.append(f"<a href='{_html(pdf_url)}' target='_blank' rel='noopener'>Open PDF</a>")
+        elif article_id:
             links.append(_pdf_link(str(article_id), page_start))
         title = _html(citation.get("title") or "Название неизвестно")
         article_cell = f"<a href='/ui/articles/{_html(article_id)}'>{title}</a>" if article_id else title
@@ -1018,6 +1081,14 @@ def _answer_payload_panel(payload: dict[str, Any], question: str,
         if answer
         else "<p class='warn'>No answer: evidence was insufficient or generation failed validation.</p>"
     )
+    if answer_table is not None and isinstance(claims, list):
+        pdf_url = citation_by_id.get(answer_table.citation_id, {}).get("pdf_page_url")
+        if isinstance(pdf_url, str) and pdf_url:
+            answer_block = _answer_table_html(answer_table, pdf_url)
+            for index, claim in enumerate(claims):
+                if index not in answer_table.claim_indices:
+                    text = str(claim["text"]) + " " + " ".join(f"[{key}]" for key in claim["citation_ids"])
+                    answer_block += f"<p class='answer-table-followup'>{_linked_answer_text(text, citation_dicts)}</p>"
     claim_cards_html = (
         "".join(claim_cards) or "<div class='empty-state warn'>No claims. The available evidence did not support an answer.</div>"
     )
@@ -1044,7 +1115,7 @@ def _answer_payload_panel(payload: dict[str, Any], question: str,
         "<div class='answer-surface'>"
         "<section class='answer-card'>"
         "<p class='section-kicker'>Evidence-based answer</p>"
-        "<p class='muted'>Ответ получен. Научная корректность и полнота не установлены.</p>"
+        f"<p class='muted'>{answer_status}</p>"
         f"{scope_notice}"
         f"{answer_block}"
         "<details><summary>Текст ответа до оформления</summary>"
@@ -1055,8 +1126,10 @@ def _answer_payload_panel(payload: dict[str, Any], question: str,
         "<p class='section-kicker'>Source fragment</p>"
         f"{source_cards_html}</section>"
         "</div>"
-        "<h2>Citations</h2><table><tr><th>ID</th><th>Article</th><th class='num'>Pages</th>"
-        f"<th>Language</th><th class='num'>Score</th><th>Evidence text</th><th>Links</th></tr>{citation_rows_html}</table>"
+        "<h2 id='answer-citations-heading'>Citations</h2>"
+        "<div class='answer-citations-scroll' role='region' aria-labelledby='answer-citations-heading' tabindex='0'>"
+        "<table><tr><th>ID</th><th>Article</th><th class='num'>Pages</th>"
+        f"<th>Language</th><th class='num'>Score</th><th>Evidence text</th><th>Links</th></tr>{citation_rows_html}</table></div>"
     )
 
 
@@ -1150,7 +1223,7 @@ def _answer_progress_script(result_id: str) -> str:
             try {{ return JSON.parse(sessionStorage.getItem('ariadne:currentLibrary') || 'null'); }} catch (_) {{ return null; }}
           }})();
           const activeLibraryId = (activeLibrary && activeLibrary.id) || readCookie('ariadne_library_id');
-          if (activeLibraryId && !data.get('library_source_id')) {{
+          if (activeLibraryId && !form.matches('.start-search') && !data.get('library_source_id')) {{
             data.set('library_source_id', activeLibraryId);
           }}
           const responsePromise = fetch(form.dataset.asyncResult, {{
@@ -1195,6 +1268,28 @@ def _answer_progress_script(result_id: str) -> str:
         if (question) {{
           question.value = target.dataset.suggestedQuery;
           form.requestSubmit();
+        }}
+      }});
+      result.addEventListener('submit', async (event) => {{
+        const checkForm = event.target;
+        if (!(checkForm instanceof HTMLFormElement) || !checkForm.matches('[data-publication-check]')) return;
+        event.preventDefault();
+        const button = checkForm.querySelector('button[type="submit"]');
+        const output = checkForm.querySelector('[data-publication-check-result]');
+        if (!button || !output || button.disabled) return;
+        button.disabled = true;
+        output.textContent = 'Проверяю страницы работы…';
+        try {{
+          const response = await fetch(checkForm.action, {{method: 'POST', body: new FormData(checkForm)}});
+          if (response.headers.get('content-type')?.includes('text/html')) {{
+            output.innerHTML = await response.text();
+          }} else {{
+            output.textContent = 'Не удалось проверить работу.';
+          }}
+        }} catch {{
+          output.textContent = 'Сервер не вернул результат проверки.';
+        }} finally {{
+          button.disabled = false;
         }}
       }});
     }})();

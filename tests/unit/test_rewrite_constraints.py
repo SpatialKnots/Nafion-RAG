@@ -50,6 +50,37 @@ def test_holding_duration_and_charging_voltage_keep_their_roles():
         translation_valid("Why hold for 48 hours and then charge to 5 V?", question, None)
 
 
+@pytest.mark.parametrize("name", ["Li-Nafion 112", "Li-Nafion-112", "Нафион 112"])
+def test_nafion_grade_before_russian_preposition_is_no_voltage(name):
+    question = f"Какова проводимость {name} в чистом PC при 25 °C?"
+    english_name = name if name.isascii() else "Nafion 112"
+    english = f"What is the conductivity of {english_name} in pure PC at 25 °C?"
+    assert translation_valid(english, question, None) == english
+    with pytest.raises(ValueError, match="Numeric constraints lost or invented"):
+        translation_valid(english.replace("112", "117"), question, None)
+
+
+def test_real_voltage_ranges_survive_next_to_nafion_grades():
+    question = "Как ведёт себя Nafion 112 в чистом PC при напряжении от 4,2 до 5 В?"
+    english = "How does Nafion 112 behave in pure PC at a voltage from 4.2 to 5 V?"
+    assert translation_valid(english, question, None) == english
+    with pytest.raises(ValueError, match="Experimental value"):
+        translation_valid(english.replace("5 V", "5 A"), question, None)
+    with pytest.raises(ValueError, match="Experimental range changed"):
+        translation_valid(english.replace("4.2 to 5", "5 to 4.2"), question, None)
+
+
+@pytest.mark.parametrize("grade", ["Nafion NRE-212", "Нафион NRE‑212"])
+def test_nre_grade_before_russian_preposition_keeps_grade_number_and_real_voltage(grade):
+    question = f"Какие свойства {grade} в натриевой форме измерены при 5 В?"
+    english = "What properties of Nafion NRE-212 in sodium form were measured at 5 V?"
+    assert translation_valid(english, question, None) == english
+    with pytest.raises(ValueError, match="Numeric constraints lost or invented"):
+        translation_valid(english.replace("NRE-212", "NRE-211"), question, None)
+    with pytest.raises(ValueError, match="Experimental value"):
+        translation_valid(english.replace("5 V", "5 A"), question, None)
+
+
 def test_an_explicit_qens_method_is_preserved_without_an_original_acronym():
     question = "Какое время пребывания измерили методом квазиупругого рассеяния нейтронов?"
     assert translation_valid("What residence time was measured using QENS?", question, None)

@@ -11,7 +11,10 @@ from app.retrieval.search import (
     SearchGroup,
     SearchResponse,
     SearchResult,
+    _mandatory_query_terms,
     _query_terms,
+    _search_statement,
+    _text_contains_mandatory_terms,
     exact_search,
     hybrid_search,
     make_snippet,
@@ -34,6 +37,18 @@ class FakeSession:
 
     def execute(self, statement: object) -> object:
         return SimpleNamespace(all=lambda: self.rows)
+
+
+@pytest.mark.parametrize("alias", ["NMP", "НМП"])
+def test_nmp_search_accepts_both_alphabets_without_matching_longer_tokens(alias: str) -> None:
+    query = f"Li-Nafion в {alias}"
+    terms = _mandatory_query_terms(query)
+    assert terms == ["NMP"]
+    assert _text_contains_mandatory_terms("Растворитель НМП", terms)
+    assert _text_contains_mandatory_terms("Solvent NMP", terms)
+    assert not _text_contains_mandatory_terms("ДМФА, НМПА и NMPA", terms)
+    statement = _search_statement(query, SimpleNamespace(id=uuid.uuid4()), 5)  # type: ignore[arg-type]
+    assert {"%NMP%", "%НМП%"} <= set(statement.compile().params.values())
 
 
 def test_exact_search_returns_source_linked_chunks() -> None:

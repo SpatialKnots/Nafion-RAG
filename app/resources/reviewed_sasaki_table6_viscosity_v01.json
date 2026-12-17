@@ -1,0 +1,96 @@
+{
+  "version": "reviewed_sasaki_table6_viscosity_v0.1",
+  "pdf_sha256": "0a391a54deefedacbc67b94670ec79bc995b56c23eeaca7a7f0b4ada3691ecc4",
+  "page": 12,
+  "table_caption_excerpt": "Table 6\nPhysical properties of solvents (25℃)\nSolvent\nStructure\nM. W.\nDielectric\nViscosity\nDensity\nconstant\n/cP",
+  "default_temperature_c": 25,
+  "unit": "cP",
+  "method": "tesseract_region_ocr_then_visual_check",
+  "ocr_report_sha256": "479a9f9635c9f95eb649c65664f6969a8ad1c3e8664eb507d056818ae9f57171",
+  "rows": {
+    "EC": {
+      "viscosity": "1.9",
+      "temperature_override_c": 40,
+      "regions": {
+        "label": {
+          "bbox": [
+            130,
+            193,
+            180,
+            212
+          ],
+          "image_sha256": "f45ae2ffa74cf742155121462b4fb2a4dbd3c6c68ee950d6588ab04cbbb6d4a2",
+          "text": "EC (40°C)\n",
+          "text_sha256": "b42bf4b4c8338cc16b0b0940293c806b2147a333ed7eff5aaebf33a72fc4df3a"
+        },
+        "viscosity": {
+          "bbox": [
+            366,
+            193,
+            402,
+            212
+          ],
+          "image_sha256": "b985363076f47219adbf224ff57550f696546a87b2f32339ccb56cffc8cd3df6",
+          "text": "1.9\n",
+          "text_sha256": "afc6e13a0622e1444a83d4eeafdfab6021e1ea26a4f16e8d8f2448f81b4dfa30"
+        }
+      }
+    },
+    "DFDMC": {
+      "viscosity": "1.36",
+      "temperature_override_c": null,
+      "regions": {
+        "label": {
+          "bbox": [
+            130,
+            376,
+            180,
+            393
+          ],
+          "image_sha256": "550b04d76301a2e9573836cd777dc921fd73922086168c5b4b7c07a1692641a7",
+          "text": "DFDMC\n",
+          "text_sha256": "3d49087bc1e6a1b6473be0b745ffbfee62ab6168be169c7de9b7a9a3e5b9b71f"
+        },
+        "viscosity": {
+          "bbox": [
+            366,
+            376,
+            402,
+            393
+          ],
+          "image_sha256": "b4a130ae1a75cab6012500830093b6c83dd05a055b2cfef9c8ec73bb756a7b98",
+          "text": "1.36\n",
+          "text_sha256": "7aa372c937cb94c697e01f6bfdf4a8318799ac0a221038c7ab9e36559f68c021"
+        }
+      }
+    },
+    "TFDMC": {
+      "viscosity": "0.99",
+      "temperature_override_c": null,
+      "regions": {
+        "label": {
+          "bbox": [
+            130,
+            401,
+            180,
+            419
+          ],
+          "image_sha256": "7f6aa5ab4ee886e03869ba3eb8d1f2569a830dad6440085b5904dc58b9f4c1be",
+          "text": "TFDMC\n",
+          "text_sha256": "6356ab7a2f145a52fda2d2e51b901520fac9abdd5db76c085f0beeb1256ec166"
+        },
+        "viscosity": {
+          "bbox": [
+            366,
+            401,
+            402,
+            419
+          ],
+          "image_sha256": "61f36a9e95ec257781b0b826b5740912e8e79b84e1c5acf78764bc238d8d1797",
+          "text": "0.99\n",
+          "text_sha256": "0ca356685ecccde1b12f745820e7cc12a6c81be21f1deb0bb35742f8dc734d37"
+        }
+      }
+    }
+  }
+}

@@ -8,6 +8,10 @@ from copy import deepcopy
 from dataclasses import asdict
 from typing import Any
 
+from app.generation.electrode_reference_guard import failures as electrode_failures
+from app.generation.measurement_binding import failures as measurement_failures
+from app.generation.measurement_binding import film_swelling_failures
+from app.generation.plasticizer_claim_guard import failures as plasticizer_failures
 from app.generation.providers import (
     AnswerLanguage,
     AnswerProvider,
@@ -54,7 +58,15 @@ def evaluate(question: str, evidence: list[Evidence], native: ProviderResult) ->
             state = 'source_support_not_established_by_finite_grammar'
         reasons.append({'id': row['id'], 'state': state, 'scientific_error_established': False})
     blocked = bool(native.answerable and checked['plan']['status'] == 'mapped' and reasons)
+    unsupported = [*measurement_failures(question, native.claims, evidence),
+                   *film_swelling_failures(question, native.claims, evidence),
+                   *electrode_failures(question, native.claims, evidence),
+                   *plasticizer_failures(question, native.claims, evidence)]
+    withheld_indexes = {row['claim_index'] for row in unsupported}
+    blocked = blocked or bool(native.claims and len(withheld_indexes) == len(native.claims))
+    reasons.extend(unsupported)
     decision = ('insufficient_confirmation' if blocked else 'provider_abstained' if not native.answerable
+                else 'partially_confirmed_claims' if unsupported
                 else 'not_evaluated' if checked['plan']['status'] != 'mapped' else 'required_literal_fields_present')
     return {'version': VERSION, 'decision': decision, 'withheld': blocked, 'reasons': reasons,
         'native_result': asdict(native), 'question': question, 'evidence': [asdict(e) for e in evidence], 'check': checked,
@@ -81,4 +93,8 @@ class RequiredFieldsGuardProvider:
         self.on_review(deepcopy(reviewed))
         if blocked:
             return ProviderResult(False, [], native.provider, native.model)
+        if reviewed['decision'] == 'partially_confirmed_claims':
+            withheld = {row['claim_index'] for row in reviewed['reasons'] if 'claim_index' in row}
+            return ProviderResult(True, [claim for i, claim in enumerate(native.claims) if i not in withheld],
+                                  native.provider, native.model)
         return native

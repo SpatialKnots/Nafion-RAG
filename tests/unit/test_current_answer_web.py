@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from concurrent.futures import ThreadPoolExecutor
 from copy import deepcopy
 from dataclasses import replace
+from html import unescape
 from pathlib import Path
 from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
 from uuid import UUID
 
 import pytest
@@ -26,11 +29,13 @@ from app.generation import (
     service,
 )
 from app.generation.gigachat import GigaChatAnswerProvider
-from app.generation.providers import GeneratedClaim, GenerationUnavailableError, ProviderResult
+from app.generation.providers import Evidence, GeneratedClaim, GenerationUnavailableError, ProviderResult
 from app.main import app
 from app.retrieval import search as search_module
 from app.retrieval.search import SearchResponse, SearchResult
 from scripts import query_rewriting_v02 as archived
+from tests.unit.test_condition_table_answer import MOH
+from tests.unit.test_separator_conductivity import EXPECTED, FIELDS, TABLE
 
 QUESTION = "Какова плотность жидкости?"
 ENGLISH = "What is the density of the liquid?"
@@ -85,7 +90,8 @@ def runtime(monkeypatch, tmp_path):
     def search(*args, **kwargs):
         state["searches"].append((args, kwargs))
         row = SearchResult(article_id=ARTICLE, chunk_id="00000000-0000-0000-0000-000000000002", title="Constructed liquid",
-            doi=None, page_start=2, page_end=3, source_type="main_text", snippet=state["body"], full_text=state["body"],
+            doi=state.get("doi"), page_start=2, page_end=3, source_type=state.get("source_type", "main_text"),
+            snippet=state["body"], full_text=state["body"],
             score=1, retrieval_method="offline")
         return SearchResponse(query=args[1], results=[row])
 
@@ -127,6 +133,100 @@ def test_http_runs_rewriting_source_pipeline_answer_and_guard(runtime):
     assert "offline-private-token" not in response.text and "offline-placeholder" not in response.text
     assert state["session"].statements == ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"]
     assert state["session"].rollbacks == 1
+
+
+def test_drying_observation_records_a_mismatch_without_changing_delivery(runtime, monkeypatch):
+    client, state = runtime
+    question = "Сколько времени сушили образец в вакууме?"
+    state["english"] = "How long was the sample dried under vacuum?"
+    state["body"] = "The sample was dried under vacuum at 60 °C for 1 hour."
+    state["claim"] = "Образец сушили в вакууме при 60 °C в течение 2 часов."
+    request = {"question": question}
+    response = client.post("/answer/current", json=request)
+    assert response.status_code == 200, response.text
+    observed = response.json()
+    observation = observed.pop("drying_duration_observation")
+    row, = observation["claims"]
+    assert observation["mode"] == "observe"
+    assert row["claim_index"] == 0 and row["would_withhold"]
+    assert row["diagnostic"]["decision"] == "different_duration"
+    assert observed["answer"]["claims"][0]["text"] == state["claim"]
+
+    settings = app.dependency_overrides[get_settings]().model_copy(update={"rag_drying_duration_observation": False})
+    monkeypatch.setattr(current_answer_routes, "get_settings", lambda: settings)
+    response = client.post("/answer/current", json=request)
+    assert response.status_code == 200, response.text
+    assert response.json() == observed
+
+
+def test_drying_observation_failure_is_reported_without_losing_answer(runtime, monkeypatch, caplog):
+    client, state = runtime
+
+    def broken_observer(*args):
+        raise RuntimeError("observation fixture")
+
+    monkeypatch.setattr(current_answer.drying_duration_observation, "observe", broken_observer)
+    response = client.post("/answer/current", json={"question": QUESTION})
+    assert response.status_code == 200, response.text
+    payload = response.json()
+    assert payload["answer"]["claims"][0]["text"] == state["claim"]
+    diagnostic = payload["drying_duration_observation"]
+    assert diagnostic["status"] == "error" and diagnostic["error_type"] == "RuntimeError"
+    assert "Drying duration observation failed" in caplog.text
+
+
+def test_drying_observation_counts_overlapping_citations_as_one_event():
+    shared = "The sample was prepared. The sample was dried under vacuum at 60 °C for 1 hour. The sample was cooled."
+    left = Evidence("E1", ARTICLE, "first", None, None, 2, 3, "main_text", "Methods. " + shared, 1, "offline", {}, {})
+    right = replace(left, citation_id="E2", chunk_id="second", page_start=3, page_end=4, text=shared + " It was weighed.")
+    claim = GeneratedClaim("Образец сушили в вакууме при 60 °C в течение 1 часа.", ["E1", "E2"])
+    row, = current_answer.drying_duration_observation.observe([claim], [left, right])["claims"]
+    diagnostic = row["diagnostic"]
+    assert not row["would_withhold"] and diagnostic["decision"] == "duration_linked"
+    assert len(diagnostic["matches"]) == 1
+    assert diagnostic["overlapping_citations"] == [{"citation": "E1", "pages": [2, 3]}, {"citation": "E2", "pages": [3, 4]}]
+
+
+@pytest.mark.parametrize("malformed", [False, True])
+def test_separator_rows_in_current_answer_request_and_delivery(runtime, caplog, malformed):
+    client, state = runtime
+    question = "Какие значения проводимости и числа переноса получены для сепараторов PE, Nafion, L-HN и L-LN?"
+    state["english"] = "What conductivity and transference number values were measured for PE, Nafion, L-HN and L-LN separators?"
+    full_text = (
+        "Conductivity and transference number values were measured for PE, Nafion, L-HN and L-LN separators.\n\n"
+        + TABLE + "\n"
+    )
+    state["body"] = full_text.replace("0.65\n", "") if malformed else full_text
+    state["source_type"] = "main_text" if malformed else "table_caption"
+    state["answerable"] = not malformed
+    requested_rows = [
+        f"{sample}: общая ионная проводимость {values[1]} S cm-1, число переноса {values[2]} (безразмерное), "
+        f"литиевая ионная проводимость {values[3]} S cm-1"
+        for sample, values in EXPECTED.items()
+    ]
+    state["claim"] = "; ".join(requested_rows)
+
+    response = client.post("/answer/current", json={"question": question})
+    assert response.status_code == 200, response.text
+    data = response.json()
+    assert data["preparation"]["evidence"][0]["text"].strip() == state["body"].strip()
+    prompt = data["transport"]["answer"][0]["request"]["messages"][1]["content"]
+    _, marker, rows = prompt.partition("Separator conductivity rows:\n")
+    if malformed:
+        assert not marker
+        assert "pages 2-3), table 2: invalid tLi+ row" in caplog.text
+        assert data["status"] == "insufficient_evidence"
+        return
+
+    assert data["status"] == "answered"
+    assert marker
+    table, = json.loads(rows.split("\n\n", 1)[0])
+    assert (table["citation_id"], table["table"]) == ("E1", "2")
+    assert table["columns"] == [{"quantity": quantity, "unit": unit} for quantity, unit in FIELDS]
+    assert table["rows"] == [{"sample": sample, "values": list(values)} for sample, values in EXPECTED.items()]
+    assert data["answer"]["claims"][0]["citation_ids"] == ["E1"]
+    assert data["answer"]["claims"][0]["text"].split("; ") == requested_rows
+    assert all(row in data["answer"]["answer"] for row in requested_rows)
 
 
 @pytest.mark.parametrize("kind", ["identifier", "number", "length", "filtered", "network"])
@@ -245,6 +345,29 @@ def test_guard_withholds_but_keeps_native_result(runtime):
     assert data["delivery_status"] == "insufficient_confirmation"
     assert data["answer"]["claims"] == [] and data["review"]["withheld"]
     assert data["review"]["native_result"]["claims"][0]["text"] == state["claim"]
+
+
+@pytest.mark.parametrize(("film", "claim", "visible"), [
+    ("a", "Водное набухание плёнки a составило 13,95%.", False),
+    ("a", "Водное набухание плёнки a не измерялось из-за её хрупкости.", True),
+    ("b", "Водное набухание плёнки b составило 13,95%.", True),
+])
+def test_current_answer_form_binds_film_swelling_to_the_cited_table_row(runtime, film, claim, visible):
+    client, state = runtime
+    question = ("По таблице I Mohammadi и Rabiee (2011), какой измеренный процент "
+                f"водного набухания указан для плёнки {film}?")
+    source = ("The water sorption (swelling percentage) of the films was evaluated at room temperature.\n" + MOH)
+    state.update(doi="10.1002/app.33526", body=source, claim=claim,
+                 english=f"According to Table I by Mohammadi and Rabiee (2011), what measured water "
+                         f"swelling percentage is reported for film {film}?")
+    response = client.post("/ui/answer/current", data={"question": question, "collection": "literature",
+                           "top_k": 5, "answer_style": "claims", "answer_language": "ru", "method": "hybrid_cross_lingual"})
+    assert response.status_code == 200
+    assert len(state["posts"]) == 4
+    public = response.text.split("<summary>Диагностика: rewriting", 1)[0]
+    assert (claim in public) is visible
+    if not visible:
+        assert "Цитата не подтверждает указанную степень набухания" in public
 
 
 @pytest.mark.parametrize("route", ["/ui/answer/current", "/ui/answer/current/result"])
@@ -634,3 +757,38 @@ def test_source_title_is_bound_to_original_pdf_span_and_library(tmp_path, monkey
     article.checksum_sha256 = "0" * 64
     with pytest.raises(rewrite_context.PdfStorageIntegrityError, match="checksum"):
         rewrite_context.resolve_context(session, Settings(_env_file=None), "Author (2020)", "subset", LIBRARY)
+
+
+def test_ambiguous_reference_offers_prefilled_choices_without_calling_the_model(runtime, monkeypatch):
+    client, state = runtime
+    supplement = str(UUID(int=3))
+    question = "По статье Smith (2021): " + QUESTION
+    inventory = {ARTICLE: {"title": "Smith 2021", "doi": "10.0000/main"},
+                 supplement: {"title": "Smith 2021 — supplement", "doi": None}}
+
+    def scoped_inventory(session, collection, filters):
+        assert collection == "subset" and str(filters.library_source_id) == LIBRARY
+        return inventory
+
+    monkeypatch.setattr(current_answer, "resolve_context", rewrite_context.resolve_context)
+    monkeypatch.setattr(rewrite_context, "_source_reference_inventory", scoped_inventory)
+    options = {"question": question, "collection": "subset", "top_k": 4,
+               "answer_style": "mini_review", "answer_language": "en", "library_source_id": LIBRARY}
+    api = client.post("/answer/current", json=options)
+    assert api.status_code == 400
+    payload = api.json()
+    assert payload["stage"] == "source_context"
+    assert [row["article_id"] for row in payload["rewriting"]["context_diagnostics"]["candidates"]] == [ARTICLE, supplement]
+    fragment = client.post("/ui/answer/current/result", data=options)
+    assert fragment.status_code == 200 and "Smith 2021 — supplement" in fragment.text
+    hrefs = [unescape(href) for href in re.findall(r'href="(/ui/answer/current\?[^"]+)"', fragment.text)]
+    assert len(hrefs) == 2
+    first, second = [parse_qs(urlsplit(href).query) for href in hrefs]
+    assert first["question"] == ["По статье Smith [DOI: 10.0000/main] (2021): " + QUESTION]
+    assert second["question"] == ["По статье Smith [Название: Smith 2021 — supplement] (2021): " + QUESTION]
+    assert {key: first[key] for key in ("top_k", "answer_style", "answer_language", "library_source_id")} == {
+        "top_k": ["4"], "answer_style": ["mini_review"], "answer_language": ["en"], "library_source_id": [LIBRARY]}
+    prefilled = client.get(hrefs[0])
+    assert prefilled.status_code == 200 and "[DOI: 10.0000/main]" in prefilled.text
+    assert 'name="top_k" type="number" value="4"' in prefilled.text
+    assert not state["posts"] and not state["searches"]

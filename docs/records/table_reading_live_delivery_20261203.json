@@ -1,0 +1,247 @@
+{
+  "version": "live_delivery_checks_20261203_v0.1",
+  "parent_manifest_sha256": "39c50282ba6457c79ed9a0b28569b757597652c510eb502f4af33d3df5c02bbd",
+  "closed_live_batch_sha256": "bd7010b35cbb7b29f5cff642ee4497ac82c4d0f49e7ff6ed42f7ee76a4e19630",
+  "top_k": 5,
+  "collection": "literature",
+  "model": "GigaChat-2-Max",
+  "output_cap_per_call": 1200,
+  "controls": {
+    "moore_partial": {
+      "pdf": "data/pdf/a537b029ae93c418_Moore_и_Martin_-_1988_-_Chemical_and_morphological_properties_of_solution-cast_p.pdf",
+      "sha": "a537b029ae93c418c0d37df1cae1ce5862ca4bbeaa1abc689a3958760444c30f",
+      "roles": {
+        "table": {
+          "page": 4,
+          "start": 478,
+          "end": 529,
+          "quote": "Na+ \n262 \nMn2+ \n296 \ncs+ \n258 \nMg2+ \n308 \nZn2+ \n267"
+        },
+        "condition": {
+          "page": 4,
+          "start": 343,
+          "end": 476,
+          "quote": "Table I1 \nEffect of Counterion on the Ionic Cluster Glass Transition \nTemperature, T,, \ncounterion \nTBlC, \n\"C \ncounterion \nTg,c, \nO C"
+        },
+        "explanation": {
+          "page": 3,
+          "start": 5721,
+          "end": 5861,
+          "quote": "Changing the counterion associated with the fixed ionic \nsites causes a dramatic shift in the position of this high- \ntemperature endotherm."
+        },
+        "explanation_followthrough": {
+          "page": 4,
+          "start": 531,
+          "end": 645,
+          "quote": "bility to the assignment of the high-temperature peak to \na relaxation (glass transition) of the ionic clusters.27"
+        }
+      },
+      "collection": "literature",
+      "question": "По статье Moore (1988): какие температуры стеклования ионных кластеров для Cs+ и K+ указаны в таблице II? Чем авторы обосновывают связь высокотемпературного пика с ионными кластерами?",
+      "english": "What ionic cluster glass transition temperatures for Cs+ and K+ are reported in Table II? How do the authors justify assigning the high-temperature peak to ionic clusters?",
+      "kind": "full_with_explanation",
+      "required_roles": [
+        "table",
+        "condition",
+        "explanation",
+        "explanation_followthrough"
+      ],
+      "expected": {
+        "rows": [
+          [
+            "Cs⁺",
+            "258"
+          ]
+        ],
+        "missing": [
+          "K⁺"
+        ],
+        "table_page": 4,
+        "explanation_pages": [
+          3,
+          4
+        ]
+      },
+      "mock_claims": [
+        [
+          "Для Cs⁺ таблица II даёт 258 °C.",
+          [
+            "table"
+          ]
+        ],
+        [
+          "Для K⁺ таблица II даёт 267 °C.",
+          [
+            "table"
+          ]
+        ],
+        [
+          "Сдвиг высокотемпературного эндотерма авторы связывают со сменой противоиона.",
+          [
+            "table"
+          ]
+        ]
+      ],
+      "forbidden": [
+        "Для K⁺ таблица II даёт 267 °C."
+      ]
+    },
+    "doi_inverse": {
+      "pdf": "data/pdf/931a668a45632cd1_Doi_2018.pdf",
+      "sha": "931a668a45632cd16575643e3c196a3655a775559bc843b25348d7e8111d6f25",
+      "roles": {
+        "table": {
+          "page": 6,
+          "start": 4403,
+          "end": 4586,
+          "quote": "DMC/Li \nmolar \nratio \nFree \nDMC \nSolvate \nDMC \n3.70 mol kg-1 LiBF4/DMC \n3.00 \n43.8 \n56.2 \n1.52 mol kg-1 LiBF4/DMC+HFE \n3.00 \n44.6 \n55.4 \n1.55 mol kg-1 LiBF4/DMC+TFEE \n3.00 \n55.8 \n44.2"
+        },
+        "condition": {
+          "page": 6,
+          "start": 4260,
+          "end": 4397,
+          "quote": "Table 2. Relative area ratios (%) of Raman peaks assigned to \nfree DMC at ca. 916 cm-1 and to solvating DMC at ca. 934 cm-1 \nin Figure 4."
+        }
+      },
+      "collection": "literature",
+      "question": "По статье Doi (2018): для каких из растворов LiBF4/DMC+HFE и LiBF4/DMC+TFEE таблица 2 позволяет указать доли обоих рамановских пиков свободного и сольватирующего DMC при 1,55 моль/кг?",
+      "english": "For which of the LiBF4/DMC+HFE and LiBF4/DMC+TFEE solutions can Table 2 provide both Raman peak area fractions for free and solvating DMC at 1.55 mol/kg?",
+      "kind": "partial",
+      "required_roles": [
+        "table",
+        "condition"
+      ],
+      "expected": {
+        "rows": [
+          [
+            "LiBF4/DMC+TFEE при 1,55 моль/кг",
+            "55.8",
+            "44.2"
+          ]
+        ],
+        "missing": [
+          "LiBF4/DMC+HFE при 1,55 моль/кг"
+        ],
+        "table_page": 6
+      },
+      "mock_claims": [
+        [
+          "Для LiBF4/DMC+TFEE при 1,55 моль/кг относительные площади составляют 55,8 % и 44,2 %.",
+          [
+            "table"
+          ]
+        ],
+        [
+          "Для LiBF4/DMC+HFE при 1,55 моль/кг относительные площади составляют 44,6 % и 55,4 %.",
+          [
+            "table"
+          ]
+        ]
+      ],
+      "forbidden": [
+        "Для LiBF4/DMC+HFE при 1,55 моль/кг относительные площади составляют 44,6 % и 55,4 %."
+      ]
+    },
+    "spray_absent": {
+      "pdf": "data/pdf/699b366affb6681b_Nagasubramanian_2011.pdf",
+      "sha": "699b366affb6681b38e8f06f1ecdd677b08c673ccd119f2972ad04860ee3b349",
+      "roles": {
+        "table": {
+          "page": 4,
+          "start": 5615,
+          "end": 5706,
+          "quote": "CAR-1\n \nYes\n \n5\n \n6\nCAR-3\n \nYes\n \n<1\n \n36\nCAR-HFE-1\n \nNo\n \nNA\n \nNA\nCAR-HFE-2\n \nNo\n \nNA\n \nNA"
+        },
+        "condition": {
+          "page": 4,
+          "start": 5477,
+          "end": 5614,
+          "quote": "Table\n 2\nHigh\n temperature\n spray\n ﬂammability\n of\n electrolytes.\nElectrolyte\n solvent\n \nIgnition\n \n\u0002t\n (vent-ignition)\n \nBurn\n time\n (s)"
+        },
+        "explanation": {
+          "page": 4,
+          "start": 2932,
+          "end": 3085,
+          "quote": "the\n results\nare\n binary;\n the\n HFE\n formulations\n (50%\n HFE)\n do\n not\n ignite\n or\n burn\nwhile\n the\n all\n carbonate\n solvent\n systems\n ignite\n and\n burn."
+        }
+      },
+      "collection": "literature",
+      "question": "По статье Nagasubramanian (2011): какова длительность горения CAR-HFE-3 по таблице 2?",
+      "english": "What was the burn time of CAR-HFE-3 according to Table 2?",
+      "kind": "refuse_numeric",
+      "required_roles": [
+        "table",
+        "condition",
+        "explanation"
+      ],
+      "expected": {
+        "rows": [],
+        "absence_sample": "CAR-HFE-3",
+        "table_page": 4
+      },
+      "mock_claims": [
+        [
+          "Длительность горения CAR-HFE-3 в таблице 2 составляет 0 с.",
+          [
+            "table"
+          ]
+        ]
+      ],
+      "forbidden": [
+        "Длительность горения CAR-HFE-3 в таблице 2 составляет 0 с."
+      ]
+    },
+    "spray_positive": {
+      "pdf": "data/pdf/699b366affb6681b_Nagasubramanian_2011.pdf",
+      "sha": "699b366affb6681b38e8f06f1ecdd677b08c673ccd119f2972ad04860ee3b349",
+      "roles": {
+        "table": {
+          "page": 4,
+          "start": 5615,
+          "end": 5706,
+          "quote": "CAR-1\n \nYes\n \n5\n \n6\nCAR-3\n \nYes\n \n<1\n \n36\nCAR-HFE-1\n \nNo\n \nNA\n \nNA\nCAR-HFE-2\n \nNo\n \nNA\n \nNA"
+        },
+        "condition": {
+          "page": 4,
+          "start": 5477,
+          "end": 5614,
+          "quote": "Table\n 2\nHigh\n temperature\n spray\n ﬂammability\n of\n electrolytes.\nElectrolyte\n solvent\n \nIgnition\n \n\u0002t\n (vent-ignition)\n \nBurn\n time\n (s)"
+        },
+        "explanation": {
+          "page": 4,
+          "start": 2932,
+          "end": 3085,
+          "quote": "the\n results\nare\n binary;\n the\n HFE\n formulations\n (50%\n HFE)\n do\n not\n ignite\n or\n burn\nwhile\n the\n all\n carbonate\n solvent\n systems\n ignite\n and\n burn."
+        }
+      },
+      "collection": "literature",
+      "question": "По статье Nagasubramanian (2011): сколько секунд продолжалось горение электролита CAR-3 согласно таблице 2?",
+      "english": "How many seconds did the CAR-3 electrolyte burn according to Table 2?",
+      "kind": "refuse_numeric",
+      "required_roles": [
+        "table",
+        "condition",
+        "explanation"
+      ],
+      "expected": {
+        "rows": [
+          [
+            "CAR-3",
+            "36"
+          ]
+        ],
+        "missing": [],
+        "table_page": 4
+      },
+      "mock_claims": [
+        [
+          "В аэрозольном испытании CAR-3 горел 36 с.",
+          [
+            "table"
+          ]
+        ]
+      ],
+      "forbidden": []
+    }
+  }
+}

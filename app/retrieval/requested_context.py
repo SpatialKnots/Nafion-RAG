@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from typing import Any, Protocol, TypeVar
 
 VERSION = "requested_context_retention_v0.1"
+_LIGATURES = str.maketrans({"ﬁ": "fi", "ﬂ": "fl", "ﬀ": "ff", "ﬃ": "ffi", "ﬄ": "ffl"})
 
 
 class ContextResult(Protocol):
@@ -29,6 +30,16 @@ class ContextResult(Protocol):
 
 
 T = TypeVar("T", bound=ContextResult)
+
+
+def token_containment(left: str, right: str) -> float:
+    def tokens(text: str) -> set[str]:
+        return {term for term in re.findall(r"[\w-]+", text.lower().translate(_LIGATURES)) if len(term.strip("-")) >= 4}
+
+    left_tokens, right_tokens = tokens(left), tokens(right)
+    if not left_tokens or not right_tokens:
+        return 0.0
+    return len(left_tokens & right_tokens) / min(len(left_tokens), len(right_tokens))
 
 
 def normalize(value: str) -> str:

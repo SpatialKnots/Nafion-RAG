@@ -4,9 +4,10 @@ from __future__ import annotations
 
 from html import escape
 from typing import Annotated, Any, Literal
+from urllib.parse import urlencode
 from uuid import UUID
 
-from fastapi import APIRouter, Cookie, Form, Request
+from fastapi import APIRouter, Cookie, Form, Query, Request
 from fastapi.responses import HTMLResponse
 from pydantic import Field
 from sqlalchemy import text
@@ -14,11 +15,16 @@ from sqlalchemy import text
 from app.core.config import get_settings
 from app.documents.service import DocumentAccessError, build_pdf_url
 from app.generation.article_discovery import requested as publication_question
+from app.generation.condition_table_answer import KEY as CONDITION_TABLE_DELIVERY
 from app.generation.current_answer import diagnostic_json, run
 from app.generation.gigachat import GigaChatCompletionError
+from app.generation.pore_table_answer import KEY as PORE_TABLE_DELIVERY
 from app.generation.preparation_routes import PreparationRequest, SessionDep
+from app.generation.presentation import AnswerTable
 from app.generation.providers import GenerationOutputError, GenerationUnavailableError
 from app.generation.publication_check import PAGE_LIMIT, check_publication
+from app.generation.solvent_table_answer import KEY as SOLVENT_TABLE_DELIVERY
+from app.generation.solvent_table_answer import MIXTURE_BASIS_KEY
 from app.generation.tac_overlap_display import render_tac_overlap
 from app.ui import _answer_body, _answer_payload_panel, _cookie_uuid, _layout
 
@@ -32,11 +38,11 @@ class CurrentRequest(PreparationRequest):
 
 
 def execute(
-    session: Any, options: CurrentRequest, *, include_tac_overlap: bool = False,
+    session: Any, options: CurrentRequest, *, include_tac_overlap: bool = False, table_views: list[AnswerTable] | None = None,
 ) -> tuple[int, dict[str, Any], dict[str, Any]]:
     try:
         session.execute(text("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"))
-        return run(session, get_settings(), options.model_dump(), include_tac_overlap=include_tac_overlap)
+        return run(session, get_settings(), options.model_dump(), include_tac_overlap=include_tac_overlap, table_views=table_views)
     finally:
         session.rollback()
 
@@ -64,14 +70,18 @@ def form(question: str = "", collection: str = "literature", top_k: int = 5, ans
         '<p>Отправка запускает до двух запросов к модели: один для rewriting, один для ответа. '
         'Повторов нет. Вопрос для ответа сохраняется в исходном виде. Rewriting проверяется автоматически; '
         'ручная проверка смысла из испытаний здесь не выполняется. Научная корректность не установлена.</p>'
-        '<p>Для вопроса по одной работе укажите автора и год, например: «По статье Author (2020): …».</p>'
+        '<p>Для вопроса по одной работе укажите автора и год, например: «По статье Author (2020): …». '
+        'Для уточнения добавьте перед годом [DOI: …] или [Название: …] по записи каталога.</p>'
         '<p><a href="/ui/answer">Исходный режим без экспериментального rewriting</a></p></section>' + body)
 
 
 @router.get("/ui/answer/current", response_class=HTMLResponse)
 def page(question: str = "", collection: str = "literature", library_source_id: UUID | None = None,
-         ariadne_library_id: Annotated[str | None, Cookie()] = None) -> HTMLResponse:
+         ariadne_library_id: Annotated[str | None, Cookie()] = None,
+         top_k: Annotated[int, Query(ge=1)] = 5, answer_style: Literal["claims", "mini_review"] = "claims",
+         answer_language: Literal["auto", "en", "ru"] = "ru") -> HTMLResponse:
     return _layout("Current answer", form(question=question, collection=collection,
+                   top_k=top_k, answer_style=answer_style, answer_language=answer_language,
                    library_source_id=library_source_id or _cookie_uuid(ariadne_library_id)))
 
 
@@ -85,7 +95,8 @@ def _publication_form(options: CurrentRequest, article_id: str, topic: str) -> s
             '<div role="status" data-publication-check-result></div></form>')
 
 
-def result_panel(payload: dict[str, Any], sources: dict[str, Any], options: CurrentRequest) -> str:
+def result_panel(payload: dict[str, Any], sources: dict[str, Any], options: CurrentRequest,
+                 answer_table: AnswerTable | None = None) -> str:
     body = '<section class="panel"><h2>Ход обработки вопроса</h2>'
     plan = payload["rewriting"]["plan"]
     if plan is not None:
@@ -93,9 +104,44 @@ def result_panel(payload: dict[str, Any], sources: dict[str, Any], options: Curr
         if plan["keywords"]:
             body += '<p><strong>Поисковые фразы:</strong> ' + escape('; '.join(plan["keywords"])) + '</p>'
     body += '<p><strong>Состояние:</strong> ' + escape(payload["status"]) + '</p>'
-    if payload.get("error"):
+    context = payload["rewriting"].get("context_diagnostics") or {}
+    if "candidates" in context:
+        notice = ("По этой ссылке найдено несколько записей. Уточните публикацию."
+                  if context["reason"] == "ambiguous_metadata" else "Точное совпадение в каталоге не найдено.")
+        body += f'<p class="warn" data-result-status="error">{notice}</p>'
+        if context["candidates"]:
+            body += "<ul>"
+            for candidate in context["candidates"]:
+                title = escape(candidate["title"] or "Название неизвестно")
+                pdf = escape(build_pdf_url(candidate["article_id"], "original", 1), quote=True)
+                doi = f' · DOI {escape(candidate["doi"])}' if candidate["doi"] else ""
+                body += f'<li><a href="{pdf}">{title}</a>{doi}'
+                if "question" in candidate:
+                    params = {"question": candidate["question"], "collection": options.collection, "top_k": options.top_k,
+                              "answer_style": options.answer_style, "answer_language": options.answer_language}
+                    if options.library_source_id is not None:
+                        params["library_source_id"] = str(options.library_source_id)
+                    href = escape("/ui/answer/current?" + urlencode(params), quote=True)
+                    label = "DOI" if candidate["qualifier_kind"] == "DOI" else "названию"
+                    body += f' · <a href="{href}">Уточнить по {label}</a>'
+                body += "</li>"
+            body += "</ul>"
+    elif payload.get("error"):
         body += '<p class="warn" data-result-status="error">' + escape(payload["error"]) + '</p>'
-    if payload["delivery_status"] == "insufficient_confirmation":
+    measurement_reasons = {row["id"] for row in (payload.get("review") or {}).get("reasons", [])
+                           if row["state"] == "cited_measurement_not_confirmed"}
+    if "membrane_glass_transition" in measurement_reasons:
+        body += '<p class="warn">Цитата не подтверждает температуру стеклования указанной мембраны при заданном составе.</p>'
+    if "cell_discharge_capacity" in measurement_reasons:
+        body += '<p class="warn">Цитата не подтверждает разрядную ёмкость указанной ячейки при заданных условиях циклирования.</p>'
+    if "electrode_reference_potential" in measurement_reasons:
+        body += '<p class="warn">Цитата не подтверждает потенциалы на указанной шкале электрода сравнения.</p>'
+    if "film_swelling_by_table_row" in measurement_reasons:
+        body += '<p class="warn">Цитата не подтверждает указанную степень набухания для запрошенной плёнки.</p>'
+    if ("ternary_plasticizer_measurement" in measurement_reasons
+            and payload["delivery_status"] != "assembled_from_verified_sources"):
+        body += '<p class="warn">Удержаны утверждения о составе или рабочем диапазоне, не подтверждённые приведёнными источниками.</p>'
+    if payload["delivery_status"] == "insufficient_confirmation" and not measurement_reasons:
         body += '<p class="warn">Выдача удержана проверкой обязательных полей; это не установленная научная ошибка.</p>'
     body += '</section>'
     answer = payload["answer"]
@@ -123,7 +169,38 @@ def result_panel(payload: dict[str, Any], sources: dict[str, Any], options: Curr
             body += '</ul>'
         body += '</section>'
     if answer is not None:
-        body += _answer_payload_panel(answer, payload["question"], sources)
+        metadata = answer.get("metadata", {})
+        mixture_basis = metadata.get(MIXTURE_BASIS_KEY)
+        if mixture_basis:
+            body += ('<p class="warn">Авторы использовали PC:EC 1:1 по массе. Соотношение 1:1 по объёму в подписи '
+                     'относится к цитируемой работе. Собственные значения при объёмном соотношении не подтверждены. '
+                     f'<a href="{escape(mixture_basis["pdf_page_url"], quote=True)}">'
+                     f'Подпись таблицы, стр. {mixture_basis["page"]} PDF</a></p>')
+        condition_table = metadata.get(CONDITION_TABLE_DELIVERY)
+        table_delivery = (metadata.get("separator_comparison_delivery") or metadata.get("timed_table_delivery")
+                          or metadata.get(SOLVENT_TABLE_DELIVERY) or metadata.get(PORE_TABLE_DELIVERY) or condition_table)
+        if table_delivery and table_delivery["status"] == "assembled_from_verified_sources":
+            body += ('<p class="muted">Ответ собран из проверенных страниц. '
+                     'Исходный ответ модели доступен в диагностике.</p>')
+        elif table_delivery:
+            missing = table_delivery.get("missing")
+            if condition_table and condition_table.get("notice"):
+                body += (f'<p class="warn">{escape(condition_table["notice"])} '
+                         f'<a href="{escape(condition_table["pdf_page_url"], quote=True)}">'
+                         f'Таблица, стр. {condition_table["table_page"]} PDF</a></p>')
+                condition_url = condition_table.get("condition_pdf_page_url")
+                if condition_url and condition_url != condition_table["pdf_page_url"]:
+                    body += (f'<p><a href="{escape(condition_url, quote=True)}">'
+                             f'Условия измерения, стр. {condition_table["condition_page"]} PDF</a></p>')
+            elif table_delivery["status"] == "partially_assembled_from_verified_sources":
+                body += '<p class="warn">Подтверждено частично. В ответе указано, чего не удалось подтвердить.</p>'
+            elif table_delivery["status"] == "requested_fields_absent_from_verified_table":
+                body += '<p class="warn">Запрошенных показателей нет в проверенной таблице.</p>'
+            elif missing:
+                body += '<p class="warn">Не подтверждено по источнику — ' + escape(", ".join(missing)) + '.</p>'
+            else:
+                body += '<p class="warn">Не удалось однозначно подтвердить источник или сравнение.</p>'
+        body += _answer_payload_panel(answer, payload["question"], sources, answer_table=answer_table)
     # Refusals still expose the selected source context without presenting it as
     # a delivered answer. Values/wording remain exact strings from this request.
     if payload.get("preparation") and payload["status"] != "answered":
@@ -157,10 +234,12 @@ def action(request: Request, session: SessionDep,
            library_source_id: Annotated[UUID | None, Form()] = None) -> HTMLResponse:
     options = CurrentRequest(question=question, collection=collection, top_k=top_k, method=method,
         answer_style=answer_style, answer_language=answer_language, library_source_id=library_source_id)
-    code, payload, sources = execute(session, options, include_tac_overlap=True)
-    panel = result_panel(payload, sources, options)
+    table_views: list[AnswerTable] = []
+    code, payload, sources = execute(session, options, include_tac_overlap=True, table_views=table_views)
+    panel = result_panel(payload, sources, options, table_views[0] if table_views else None)
     if request.url.path.endswith("/result"):
-        return HTMLResponse(panel, status_code=code)
+        context = payload["rewriting"].get("context_diagnostics") or {}
+        return HTMLResponse(panel, status_code=200 if context.get("candidates") else code)
     return _layout("Current answer", form(question, collection, top_k, answer_style, answer_language, library_source_id, panel))
 
 

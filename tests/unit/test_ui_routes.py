@@ -253,7 +253,8 @@ def test_truncate_shortens_long_text() -> None:
 
 def test_dashboard_returns_html(monkeypatch) -> None:
     monkeypatch.setattr("app.ui.get_settings", lambda: SimpleNamespace(data_root=Path("missing-data-root")))
-    response = dashboard(_override_session())
+    session = _override_session()
+    response = dashboard(session)
 
     assert response.status_code == 200
     body = response.body.decode()
@@ -262,6 +263,8 @@ def test_dashboard_returns_html(monkeypatch) -> None:
     assert "Nafion profile" not in body
     assert "Evidence library" in body
     assert "data-library-toggle" in body
+    assert f'data-library-id="{session.library_source.id}">{session.library_source.name}</button>' in body
+    assert 'type="hidden" name="library_source_id"' in body
     assert "ariadne:selectedLibraries" in body
     assert 'method="post" action="/ui/answer/current"' in body
     assert 'data-async-result="/ui/answer/current/result"' in body

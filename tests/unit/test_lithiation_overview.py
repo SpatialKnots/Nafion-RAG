@@ -99,11 +99,26 @@ def test_related_or_negative_text_cannot_create_quote_permission(text):
     assert packet is not None and not packet.eligible and not packet.evidence
 
 
-@pytest.mark.parametrize("suffix", [" в DMF", " за сколько минут", " лучший способ", " при 25°C", " с PBI"])
+@pytest.mark.parametrize("suffix", [
+    " в DMF", " за сколько минут", " лучший способ", " при 25°C", " с PBI",
+    " И какими методами подтверждали литирование?",
+])
 def test_unsupported_constraint_does_not_use_overview_shortcut(suffix):
     packet = prepare(QUESTION + suffix, [evidence()])
     assert packet is not None and not packet.eligible
     assert packet.reason == "unsupported_lithiation_overview_constraint"
+
+
+@pytest.mark.parametrize("question", [
+    "По статье Huang (2022): Какими методами подтверждали литирование Nafion, и какие диапазоны использовали "
+    "для FT-IR и TG/DSC? Какой была скорость нагрева?",
+    "Какие методы для подтверждения литирования Nafion использовали?",
+    "What methods confirmed Nafion lithiation, and what ranges were used for FT-IR and TG/DSC? "
+    "What heating rate was used?",
+    "Which methods were used to verify the lithiation of Nafion?",
+])
+def test_lithiation_confirmation_methods_use_ordinary_evidence(question):
+    assert prepare(question, [evidence()]) is None
 
 
 def test_unrelated_question_has_no_behavior_change():

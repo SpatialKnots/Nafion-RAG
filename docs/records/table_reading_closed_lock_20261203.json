@@ -1,0 +1,46 @@
+{
+  "articles": 33,
+  "artifacts": {
+    "corpus": {
+      "path": "output/table_reading_closed_20261203/corpus_fingerprints.json",
+      "sha256": "5247cadeaff5b7bcb608610f1196aeb0286c64e04be086903651fa87c3434f1e"
+    },
+    "development_register": {
+      "path": "output/table_reading_closed_20261203/development_inputs.json",
+      "sha256": "0197541f286809f5f3f3b39ce9377e987f9fb07ec8b8a86fa7f354748cfb421b"
+    },
+    "profile": {
+      "path": "output/table_reading_closed_20261203/profile.json",
+      "sha256": "9e4a3f7036d7947ca30e76833ae728caffaaa9cf5370d31efbc9a5315819d197"
+    },
+    "runtime": {
+      "path": "output/table_reading_closed_20261203/runtime_files.json",
+      "sha256": "b38672d6b2c98db7699f5ed57ea35f607b9729758023a2c35c2dc42ebf8f9508"
+    },
+    "source_archive": {
+      "path": "output/table_reading_closed_20261203/source_snapshot/source.zip",
+      "sha256": "aaa394cd2e85dcbcc18b0e81da11adea6f7bb14437d5a1b565fc7dc854828072"
+    },
+    "source_manifest": {
+      "path": "output/table_reading_closed_20261203/source_snapshot/manifest.json",
+      "sha256": "38a9a8941df1572e1adfcbcb16b06c9c20e727eb67e964eb30b00019060e683d"
+    }
+  },
+  "closed_queries_executed": 0,
+  "collection": "literature",
+  "expert_questions_received": 0,
+  "external_model_calls": 0,
+  "external_oauth_calls": 0,
+  "indexed_chunks": 619,
+  "protocol": {
+    "path": "docs/table_reading_evaluation_plan_2026-12-02.md",
+    "sha256": "31a0100c823211d0f46c851d9ae5879c3c097508da33fd7d8791112b9636ef33"
+  },
+  "schema": "table_reading_closed_lock_v0.1",
+  "selected_pages": 493,
+  "source_files": 1574,
+  "source_fingerprint": "3730b5b6e0894e3814be0d4d695f18bc1e3ca7cc6cb093c72133819a2db189e6",
+  "status": "baseline_frozen_awaiting_expert_bundle",
+  "untracked_files": 37,
+  "verification_command": ".venv/Scripts/python.exe -m scripts.freeze_table_reading_closed_20261203 --verify"
+}

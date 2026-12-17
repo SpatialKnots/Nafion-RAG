@@ -3,16 +3,22 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 from dataclasses import asdict
 from typing import Any
 
+from app.extraction.separator_conductivity import read_separator_conductivity_fragment
+from app.extraction.timed_measurements import read_timed_tables
 from app.generation import answer_requirements as legacy
 from app.generation.answer_instruction_experiment import ExperimentalScientificAnswerProvider
 from app.generation.answer_support import ENERGY, HEDGE, NONCURRENT, normal, sha
 from app.generation.fact_types import SourceView
 from app.generation.lithiation_overview import CONTRACT_TYPES
 from app.generation.providers import AnswerLanguage, AnswerStyle, Evidence, GeneratedClaim, GenerationOutputError
+from app.generation.timed_table_answer import request_match as timed_request
+
+logger = logging.getLogger(__name__)
 
 VERSION = "required_answer_fields_experiment_v0.1"
 LABEL = r"[A-Z][A-Z0-9]{1,15}"
@@ -217,11 +223,71 @@ def check(question: str, claims: list[GeneratedClaim], evidence: list[Evidence])
 class RequirementGuidedAnswerProvider(ExperimentalScientificAnswerProvider):
     """Explicit experimental internal card; unchanged output schema and validation."""
 
+    include_separator_rows = False
+    include_timed_rows = False
+
     def _user_prompt(self, question: str, evidence: list[Evidence], *, answer_style: AnswerStyle = "claims",
                      answer_language: AnswerLanguage = "auto") -> str:
         original = super()._user_prompt(question, evidence, answer_style=answer_style, answer_language=answer_language)
         if any(e.source_type in CONTRACT_TYPES for e in evidence):
             return original
+        if self.include_timed_rows and timed_request(question) is not None:
+            timed: dict[tuple[str, str, str], dict[str, Any]] = {}
+            for item in evidence:
+                if item.source_type not in {"main_text", "table_caption"}:
+                    continue
+                location = f"{item.citation_id} (article {item.article_id}, pages {item.page_start}-{item.page_end})"
+                try:
+                    timed_tables = read_timed_tables(item.text, location=location)
+                except ValueError as exc:
+                    logger.warning("Skipped timed measurement rows: %s", exc)
+                    continue
+                for table in timed_tables:
+                    key = (item.article_id, table.number, table.source_excerpt)
+                    if key not in timed:
+                        timed[key] = {"citation_ids": [], "table": table.number, "caption": table.caption,
+                                      "days": table.days, "rows": [asdict(row) for row in table.rows]}
+                    timed[key]["citation_ids"].append(item.citation_id)
+            if timed:
+                original = (
+                    "Timed table measurements transcribed from the cited evidence follow. Each row's values follow the day column order. "
+                    "Preserve the printed uncertainty, unit and measurement temperature. Unit 1 denotes a dimensionless quantity. "
+                    "Use the requested days and do not interpolate missing values.\n"
+                    "Timed measurement rows:\n" + canonical(list(timed.values())) + "\n\n" + original
+                )
+        if self.include_separator_rows:
+            tables = []
+            for item in evidence:
+                if item.source_type not in {"main_text", "table_caption"}:
+                    continue
+                location = f"{item.citation_id} (article {item.article_id}, pages {item.page_start}-{item.page_end})"
+                try:
+                    fragment = read_separator_conductivity_fragment(item.text, location=location)
+                except ValueError as exc:
+                    logger.warning("Skipped structured separator conductivity rows: %s", exc)
+                    continue
+                if fragment is not None:
+                    number, _, measurements = fragment
+                    columns = dict.fromkeys((row.quantity, row.unit) for row in measurements)
+                    by_sample: dict[str, list[str]] = {}
+                    for row in measurements:
+                        by_sample.setdefault(row.sample, []).append(row.value)
+                    tables.append({
+                        "citation_id": item.citation_id,
+                        "table": number,
+                        "columns": [{"quantity": quantity, "unit": unit} for quantity, unit in columns],
+                        "rows": [{"sample": sample, "values": values} for sample, values in by_sample.items()],
+                    })
+            if tables:
+                original = (
+                    "Structured separator conductivity rows transcribed from the cited evidence follow. "
+                    "Each sample's values follow the column order. "
+                    "Report every requested sample and quantity with its own value, unit and citation. "
+                    "Copy the supplied value and unit notation into the claim text. "
+                    "Unit 1 denotes a dimensionless transference number. "
+                    "Check comparison premises against each sample's own values.\n"
+                    "Separator conductivity rows:\n" + canonical(tables) + "\n\n" + original
+                )
         plan = build(question, evidence)
         if plan["status"] != "mapped":
             return original

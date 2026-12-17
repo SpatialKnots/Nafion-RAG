@@ -216,6 +216,26 @@ class GigaChatAnswerProvider:
         fidelity = None if facts else prepare_answer_fidelity(question, evidence)
         if fidelity is not None and not fidelity.eligible:
             validate_answer_fidelity([], fidelity)
+        body, quotes, selections = self.prepare_request(
+            question, evidence, answer_style=answer_style, answer_language=answer_language)
+        token = self.access_token()
+        raw = self._post(CHAT_URL, body, "Bearer " + token)
+        try:
+            response = _json(raw)
+        except (ValueError, UnicodeError):
+            raise GenerationOutputError("GigaChat response is not valid JSON") from None
+        result = self._parse_response(response, preserve_text=selections)
+        validate_claims(result.claims, quotes)
+        if result.answerable and facts:
+            resolve_fact_selections(result.claims, evidence)
+        if result.answerable:
+            validate_answer_fidelity(result.claims, fidelity)
+        return result
+
+    def prepare_request(self, question: str, evidence: list[Evidence], *, answer_style: AnswerStyle,
+                        answer_language: AnswerLanguage) -> tuple[bytes, dict[str, list[str]], bool]:
+        """Serialize with the actual provider prompt before acquiring an OAuth token."""
+        facts = fact_selection_choices(evidence)
         reply_schema = _Answer.model_json_schema()
         selections = facts or selection_choices(evidence)
         quotes = selections or allowed_claims(evidence)
@@ -229,7 +249,6 @@ class GigaChatAnswerProvider:
             reply_schema["$defs"]["_Claim"]["properties"]["citation_ids"].update(minItems=1, maxItems=1)
         reply_schema["$defs"]["_Claim"]["properties"]["citation_ids"]["items"]["enum"] = list(
             dict.fromkeys(item.citation_id for item in evidence))
-        token = self.access_token()
         payload = {
             "model": self.model,
             "max_tokens": self.max_tokens,
@@ -241,18 +260,7 @@ class GigaChatAnswerProvider:
                     question, evidence, answer_style=answer_style, answer_language=answer_language)},
             ],
         }
-        raw = self._post(CHAT_URL, json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"), "Bearer " + token)
-        try:
-            response = _json(raw)
-        except (ValueError, UnicodeError):
-            raise GenerationOutputError("GigaChat response is not valid JSON") from None
-        result = self._parse_response(response, preserve_text=bool(selections))
-        validate_claims(result.claims, quotes)
-        if result.answerable and facts:
-            resolve_fact_selections(result.claims, evidence)
-        if result.answerable:
-            validate_answer_fidelity(result.claims, fidelity)
-        return result
+        return json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"), quotes, bool(selections)
 
     def access_token(self) -> str:
         # Obtain a fresh token per generation. No persisted token, retry or alternate provider.

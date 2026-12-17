@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from importlib import import_module
 from typing import Any
 from uuid import UUID
@@ -19,15 +19,37 @@ from app.retrieval.search import SearchFilters, _source_reference_inventory
 from app.retrieval.source_reference import reference, resolve
 
 
+class ReferenceSelectionError(ValueError):
+    def __init__(self, diagnostics: dict[str, Any]) -> None:
+        super().__init__("Explicit article reference unresolved or ambiguous; specify a unique registered DOI or title")
+        self.diagnostics = diagnostics
+
+
 def resolve_context(session: Session, settings: Settings, question: str, collection: str,
                     library_source_id: UUID | None) -> tuple[dict[str, str] | None, dict[str, Any]]:
     citation = reference(question)
     if citation is None:
         return None, {"status": "unavailable", "reason": "no_single_explicit_article_reference"}
-    candidates = resolve(citation, _source_reference_inventory(
-        session, collection, SearchFilters.normalize(library_source_id=library_source_id)))
+    inventory = _source_reference_inventory(session, collection, SearchFilters.normalize(library_source_id=library_source_id))
+    candidates = resolve(citation, inventory)
     if len(candidates) != 1:
-        raise ValueError("Explicit article reference unresolved or ambiguous; specify a unique registered author/year")
+        unqualified = replace(citation, qualifier=None)
+        choices = []
+        for article_id in candidates or resolve(unqualified, inventory):
+            entry = inventory[article_id]
+            choice = {"article_id": article_id, "title": entry.get("title"), "doi": entry.get("doi")}
+            for kind, value in (("DOI", choice["doi"]), ("Название", choice["title"])):
+                if value and not any(char in value for char in "[]\r\n"):
+                    qualified = replace(citation, qualifier=(kind.casefold(), value))
+                    if resolve(qualified, inventory) == [article_id]:
+                        question_with_choice = citation.qualified_question(question, kind, value)
+                        if len(question_with_choice) <= 4000:
+                            choice.update(question=question_with_choice, qualifier_kind=kind)
+                        break
+            choices.append(choice)
+        raise ReferenceSelectionError({"status": "unavailable",
+            "reason": "ambiguous_metadata" if candidates else "no_metadata_match",
+            "candidates": choices})
     article = session.get(Article, UUID(candidates[0]))
     if article is None:
         raise ValueError("Resolved article is unavailable")

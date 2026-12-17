@@ -2,12 +2,19 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Protocol
+from uuid import UUID
 
+from sqlalchemy import select
+
+from app.db.models import Page
 from app.generation.providers import Evidence
 
 if TYPE_CHECKING:
+    from sqlalchemy.orm import Session
+
     from app.retrieval.search import SearchResponse
 
 VERSION = "answer_presentation_v0.1"
@@ -27,6 +34,17 @@ PRESENTATION_INSTRUCTION = (
 
 
 @dataclass(frozen=True)
+class AnswerTable:
+    caption: str
+    row_header: str
+    columns: tuple[tuple[str, str], ...]
+    rows: tuple[tuple[str, ...], ...]
+    citation_id: str
+    page: int
+    claim_indices: range
+
+
+@dataclass(frozen=True)
 class PresentationSource:
     citation_id: str
     article_id: str
@@ -42,6 +60,49 @@ class PresentationSource:
     def matches(self, citation: dict[str, object]) -> bool:
         return all(citation.get(key) == getattr(self, key) for key in
                    ("citation_id", "article_id", "chunk_id", "page_start", "page_end"))
+
+
+class PageSource(Protocol):
+    @property
+    def article_id(self) -> str: ...
+
+    @property
+    def page_start(self) -> int: ...
+
+    @property
+    def page_end(self) -> int: ...
+
+
+def verified_original_page(session: Session, source: PageSource, quote: str) -> int | None:
+    """Resolve a unique literal excerpt within its short registered original-page range."""
+    normalized = " ".join(quote.split())
+    if not normalized or source.page_end - source.page_start > 2:
+        return None
+    pages = session.execute(select(Page.page_number, Page.text).where(
+        Page.article_id == UUID(source.article_id),
+        Page.page_number.between(source.page_start, source.page_end),
+        Page.selected_text_layer == "original",
+    ))
+    counts = [(number, " ".join(text.split()).count(normalized)) for number, text in pages if text]
+    return next(number for number, count in counts if count) if sum(count for _, count in counts) == 1 else None
+
+
+@dataclass(frozen=True)
+class VerifiedExcerpt:
+    source: PresentationSource
+    quote: str
+    page: int
+
+
+def unique_verified_excerpt(
+    session: Session, candidates: Iterable[tuple[PresentationSource, str]],
+) -> VerifiedExcerpt | None:
+    verified: dict[tuple[str, int, str], VerifiedExcerpt] = {}
+    for source, quote in candidates:
+        page = verified_original_page(session, source, quote)
+        if page is not None:
+            verified.setdefault((source.article_id, page, " ".join(quote.split())), VerifiedExcerpt(source, quote, page))
+    return next(iter(verified.values())) if len(verified) == 1 else None
 
 
 def capture_sources(retrieval: SearchResponse, evidence: list[Evidence]) -> dict[str, PresentationSource]:

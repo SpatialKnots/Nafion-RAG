@@ -22,6 +22,13 @@ CONTRACT_TYPES = {SOURCE_TYPE: VERSION, "comparison_derived": "nafion_swelling_t
 METHOD = re.compile(r"ионным\s+обменом|ионного\s+обмена|ion[ -]+exchange|нейтрализаци\w*|neutrali[sz]ation", re.I)
 OVERVIEW = re.compile(r"\b(?:метод\w*|методик\w*|способ\w*|methods|ways|procedures)\b", re.I)
 LITHIATION = re.compile(r"\b(?:литировани\w*|lithiation|lithiate)\b", re.I)
+CONFIRMATION_METHOD = re.compile(
+    OVERVIEW.pattern
+    + r"\s+(?:(?:для\s+)?(?:подтвержд\w*|подтверд\w*|провер\w*)\s+литировани\w*"
+    r"|(?:(?:were\s+)?used\s+)?(?:(?:to|for)\s+)?(?:confirm\w*|verif\w*)\s+"
+    r"(?:the\s+)?(?:Nafion\s+)?lithiation)\b",
+    re.I,
+)
 ALLOWED = set((
     "какие существуют методики методы способы литирования литирование нафион nafion li h мембран мембраны "
     "мембрана дисперсии дисперсий для получения описаны описано известны есть применяют используются "
@@ -49,7 +56,9 @@ class Overview:
 
 def prepare(question: str, evidence: list[Evidence], *, answer_language: str = "auto") -> Overview | None:
     normalized = unicodedata.normalize("NFKC", question)
-    if not (OVERVIEW.search(normalized) and LITHIATION.search(normalized) and re.search(r"\b(?:Nafion|нафион)\b", normalized, re.I)):
+    # Scope the overview to preparation methods while retaining constraints on mixed requests.
+    overview_intent = OVERVIEW.search(CONFIRMATION_METHOD.sub(" ", normalized))
+    if not (overview_intent and LITHIATION.search(normalized) and re.search(r"\b(?:Nafion|нафион)\b", normalized, re.I)):
         return None
     # The frozen diagnostic readers also inspect historical GigaChat JSON.
     # Import them only after provider modules have finished initialization.

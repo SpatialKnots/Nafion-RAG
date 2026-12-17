@@ -27,6 +27,9 @@ _QUANTITY = re.compile(
     + r")(?!\w)"
 )
 _ANY_UNIT = "(?:" + "|".join(_UNITS.values()) + r")(?!\w)"
+# Before a Russian preposition, a grade number is part of the material name.
+# Leave the original number available to the separate identifier/number checks.
+_NAFION_GRADE_BEFORE_IN = re.compile(r"(\b(?:nafion|нафион)[\s‐‑–-]+(?:nre[‐‑–-])?)(\d+)(?=\s+в\s+\w)")
 _MEASURED_RANGE = re.compile(
     rf"(?<![\w.,])(?P<first>[+−-]?\s*{_NUMBER})\s*(?P<first_unit>{_ANY_UNIT})?\s*(?:\b(?:to|до)\b|[–—])\s*"
     rf"(?P<last>[+−-]?\s*{_NUMBER})\s*(?P<last_unit>{_ANY_UNIT})"
@@ -93,9 +96,13 @@ def _unit_kind(unit: str) -> str:
     return next(name for name, pattern in _UNITS.items() if re.fullmatch(pattern, unit))
 
 
+def _measurement_text(text: str) -> str:
+    return _NAFION_GRADE_BEFORE_IN.sub(lambda match: match[1] + "_" * len(match[2]), text)
+
+
 def _ranges(text: str) -> list[tuple[str, Decimal, Decimal, bool]]:
     ranges = []
-    for match in _MEASURED_RANGE.finditer(text):
+    for match in _MEASURED_RANGE.finditer(_measurement_text(text)):
         unit = _unit_kind(match["last_unit"])
         first_unit = match["first_unit"]
         if first_unit is None or _unit_kind(first_unit) == unit:
@@ -104,7 +111,7 @@ def _ranges(text: str) -> list[tuple[str, Decimal, Decimal, bool]]:
 
 
 def quantities(text: str) -> Counter[tuple[str, Decimal]]:
-    found = Counter((match.lastgroup or "", _decimal(match[1])) for match in _QUANTITY.finditer(text))
+    found = Counter((match.lastgroup or "", _decimal(match[1])) for match in _QUANTITY.finditer(_measurement_text(text)))
     found.update(("cycle_index", _decimal(value)) for pattern in (_ORDINAL_CYCLE, _LABELED_CYCLE) for value in pattern.findall(text))
     found.update((unit, first) for unit, first, _, shared_unit in _ranges(text) if shared_unit)
     return found

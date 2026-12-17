@@ -16,9 +16,14 @@ from app.core.config import Settings, get_settings
 from app.db.models import Article, ArticleTag, Chunk, Collection, LibrarySourceFile
 from app.documents.service import build_pdf_url
 from app.retrieval.cross_lingual import QueryBundle, build_query_bundle, detect_query_language, query_bundle_metadata
+from app.retrieval.plasticizer_context import KEY as PLASTICIZER_CONTEXT_KEY
+from app.retrieval.plasticizer_context import retain as retain_plasticizer_context
 from app.retrieval.requested_context import retain_requested_context
 from app.retrieval.reranking import rerank_cross_lingual_results as feature_rerank_cross_lingual_results
 from app.retrieval.source_reference import rank_context, reference, resolve
+from app.retrieval.table_explanation import KEY as TABLE_EXPLANATION_KEY
+from app.retrieval.table_explanation import parse_request as parse_table_explanation_request
+from app.retrieval.table_explanation import retain as retain_table_explanation
 from app.retrieval.vector_index import LoadedVectorIndex, embed_query_with_fastembed, load_current_vector_index_generation
 
 STOPWORDS = {"and", "in", "or", "the", "using", "vs", "with"}
@@ -224,10 +229,16 @@ def _query_terms(query: str) -> list[str]:
     return [term for term in terms if len(term) >= 2 and term.lower() not in STOPWORDS]
 
 
+def _nmp_alias(term: str) -> str:
+    return {"NMP": "НМП", "НМП": "NMP"}.get(term.upper(), term)
+
+
 def _mandatory_query_terms(query: str) -> list[str]:
     required: list[str] = []
     for term in _query_terms(query):
         normalized = term.upper()
+        if normalized == "НМП":
+            normalized = "NMP"
         if normalized in {item.upper() for item in MANDATORY_SCIENTIFIC_TERMS} and normalized not in required:
             required.append(normalized)
     return required
@@ -237,7 +248,12 @@ def _text_contains_mandatory_terms(text: str, terms: list[str]) -> bool:
     if not terms:
         return True
     normalized_text = text.translate(LIGATURES)
-    return all(re.search(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", normalized_text, flags=re.IGNORECASE) for term in terms)
+    return all(
+        re.search(rf"(?<!\w)(?:{re.escape(term)}|{re.escape(_nmp_alias(term))})(?!\w)", normalized_text, re.I)
+        if term == "NMP"
+        else re.search(rf"(?<![A-Za-z0-9]){re.escape(term)}(?![A-Za-z0-9])", normalized_text, re.I)
+        for term in terms
+    )
 
 
 def _candidate_limit_for_mandatory_terms(top_k: int, mandatory_terms: list[str]) -> int:
@@ -275,13 +291,23 @@ def _search_statement(
     phrase_pattern = f"%{_escape_like(query)}%"
     terms = _query_terms(query)
     patterns = [f"%{_escape_like(term)}%" for term in terms]
+    if any(term.upper() in {"NMP", "НМП"} for term in terms):
+        patterns.extend(("%NMP%", "%НМП%"))
     text_filters = [Chunk.text.ilike(phrase_pattern, escape="\\")]
     text_filters.extend(Chunk.text.ilike(pattern, escape="\\") for pattern in patterns)
 
     score_expr = cast(ColumnElement[int], case((Chunk.text.ilike(phrase_pattern, escape="\\"), literal(1000)), else_=literal(0)))
+    nmp_scored = False
     for term in terms:
         lowered_term = term.lower()
-        score_expr += func.length(lowered_text) - func.length(func.replace(lowered_text, lowered_term, ""))
+        score = func.length(lowered_text) - func.length(func.replace(lowered_text, lowered_term, ""))
+        if term.upper() in {"NMP", "НМП"}:
+            if nmp_scored:
+                continue
+            nmp_scored = True
+            alias = _nmp_alias(term).lower()
+            score = func.greatest(score, func.length(lowered_text) - func.length(func.replace(lowered_text, alias, "")))
+        score_expr += score
 
     if not terms:
         score_expr += func.length(lowered_text) - func.length(func.replace(lowered_text, query.lower(), ""))
@@ -682,6 +708,7 @@ def hybrid_cross_lingual_search(
     *,
     settings: Settings | None = None,
     ranking_question: str | None = None,
+    compound_parts: tuple[str, ...] = (),
 ) -> SearchResponse:
     if top_k <= 0:
         raise ValueError("top_k must be positive")
@@ -763,12 +790,25 @@ def hybrid_cross_lingual_search(
         top_k=top_k,
     )
     language_diverse_results, context_retention = retain_requested_context(query, language_diverse_results, limit=top_k)
+    pair_retention = None
+    if getattr(active_settings, "rag_table_explanation_retention", False) and reference(query) is None:
+        language_diverse_results, pair_retention = retain_table_explanation(session, query, language_diverse_results, limit=top_k)
+    plasticizer_context = None
+    if reference(query) is None:
+        language_diverse_results, plasticizer_context = retain_plasticizer_context(
+            session, query, language_diverse_results, limit=top_k,
+        )
     limited_results = language_diverse_results[:top_k]
-    reference_options = {"ranking_question": ranking_question} if ranking_question is not None else {}
+    reference_options: dict[str, Any] = {"ranking_question": ranking_question} if ranking_question is not None else {}
+    if compound_parts:
+        reference_options["compound_parts"] = compound_parts
     scoped_results, reference_metadata = _source_reference_search(
-        session, query, collection_name, normalized_filters, top_k, **reference_options)
+        session, query, collection_name, normalized_filters, top_k, **reference_options,
+        retain_pairs=getattr(active_settings, "rag_table_explanation_retention", False))
     if scoped_results is not None:
         limited_results = scoped_results
+        if reference_metadata is not None:
+            pair_retention = reference_metadata.pop(TABLE_EXPLANATION_KEY, None)
     metadata = _metadata(
         normalized_filters,
         {
@@ -783,6 +823,10 @@ def hybrid_cross_lingual_search(
     )
     if context_retention is not None:
         metadata["requested_context_retention"] = context_retention
+    if pair_retention is not None:
+        metadata[TABLE_EXPLANATION_KEY] = pair_retention
+    if plasticizer_context is not None:
+        metadata[PLASTICIZER_CONTEXT_KEY] = plasticizer_context
     if reference_metadata is not None:
         metadata["explicit_source_reference"] = reference_metadata
     if normalized_group_by == "article":
@@ -802,7 +846,7 @@ def hybrid_cross_lingual_search(
 def _source_reference_inventory(session: Session, collection: str, filters: SearchFilters) -> dict[str, dict[str, Any]]:
     statement = (select(Article).join(Chunk, Chunk.article_id == Article.id).join(Collection)
                  .where(Collection.name == collection))
-    return {str(a.id): {"title": a.title, "authors": a.authors, "year": a.year}
+    return {str(a.id): {"title": a.title, "authors": a.authors, "year": a.year, "doi": a.doi}
             for a in session.scalars(apply_search_filters(statement, filters)).unique()}
 
 
@@ -815,7 +859,8 @@ def _source_reference_chunks(session: Session, query: str, collection: str, filt
 
 
 def _source_reference_search(session: Session, query: str, collection: str, filters: SearchFilters,
-                             top_k: int, *, ranking_question: str | None = None
+                             top_k: int, *, ranking_question: str | None = None, retain_pairs: bool = False,
+                             compound_parts: tuple[str, ...] = (),
                              ) -> tuple[list[SearchResult] | None, dict[str, Any] | None]:
     citation = reference(query)
     if citation is None:
@@ -825,12 +870,29 @@ def _source_reference_search(session: Session, query: str, collection: str, filt
                                 "year": citation.year, "matching_article_ids": candidates, "resolved": False}
     if len(candidates) != 1:
         metadata["reason"] = "ambiguous_metadata" if candidates else "no_metadata_match"
-        return None, metadata
+        return ([] if citation.qualifier is not None else None), metadata
     rows = _source_reference_chunks(session, query, collection, filters, candidates[0])
     if not rows:
         metadata["reason"] = "no_usable_chunks"
-        return None, metadata
-    selected, role_metadata = rank_context(ranking_question if ranking_question is not None else query, rows, top_k=top_k)
+        return ([] if citation.qualifier is not None else None), metadata
+    ranking_input = ranking_question if ranking_question is not None else query
+    if compound_parts:
+        from app.retrieval.compound import rank_compound
+
+        selected, role_metadata = rank_compound(ranking_input, compound_parts, rows, query)
+        top_k = len(selected)
+    else:
+        selected, role_metadata = rank_context(ranking_input, rows, top_k=top_k, role_question=query)
+    pair_request = parse_table_explanation_request(query) if retain_pairs else None
+    if pair_request is not None and pair_request.family == "pore_swelling":
+        ranked, _ = rank_context(ranking_input, rows, top_k=len(rows), role_question=query)
+        selected_ids = {row.chunk_id for row in selected}
+        retained, pair = retain_table_explanation(session, query,
+                                                  [*selected, *(row for row in ranked if row.chunk_id not in selected_ids)],
+                                                  limit=top_k)
+        selected = retained[:top_k]
+        if pair is not None:
+            metadata[TABLE_EXPLANATION_KEY] = pair
     if ranking_question is not None:
         from app.retrieval.source_reference import roles
 
@@ -1094,6 +1156,7 @@ def search_chunks(
     chunks_per_article: int | None = None,
     settings: Settings | None = None,
     ranking_question: str | None = None,
+    compound_parts: tuple[str, ...] = (),
 ) -> SearchResponse:
     normalized_method = normalize_retrieval_method(method)
     normalized_filters = filters or SearchFilters.normalize(source_type=source_type)
@@ -1142,7 +1205,9 @@ def search_chunks(
             settings=settings,
         )
     if normalized_method == "hybrid_cross_lingual":
-        rewrite_options = {"ranking_question": ranking_question} if ranking_question is not None else {}
+        rewrite_options: dict[str, Any] = {"ranking_question": ranking_question} if ranking_question is not None else {}
+        if compound_parts:
+            rewrite_options["compound_parts"] = compound_parts
         return hybrid_cross_lingual_search(
             session,
             query,

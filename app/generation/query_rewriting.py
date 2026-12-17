@@ -11,13 +11,17 @@ from typing import Any
 from app.generation.article_discovery import requested as publication_question
 from app.generation.gigachat import _json
 from app.generation.rewrite_constraints import numbers, quantities, validate_constraints
+from app.retrieval.source_reference import reference
 
 VERSION = "question_rewriting_web_v0.1"
-VALIDATOR_VERSION = "question_rewriting_web_validator_v0.3"
+VALIDATOR_VERSION = "question_rewriting_web_validator_v0.5"
 
 
 def question_body(question: str) -> str:
-    """Strip only the explicit article prefix used in the archived trials."""
+    """Keep the bibliography out of the topical translation."""
+    citation = reference(question) if question.startswith("По статье ") else None
+    if citation and citation.qualifier and citation.start == len("По статье ") and question[citation.end:].startswith(": "):
+        return question[citation.end + 2:]
     return re.sub(r"^По статье [A-Z][A-Za-z'-]* \((?:19|20)\d{2}\): ", "", question, count=1)
 
 

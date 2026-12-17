@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.documents.service import build_pdf_url
-from app.generation import article_discovery
+from app.generation import article_discovery, cast_membrane_context, compound_context
 from app.generation.answer_completeness import family as complete_answer_family
 from app.generation.answer_facts import prepare as prepare_answer_facts
 from app.generation.answer_facts import resolve_selections as resolve_fact_selections
@@ -52,9 +52,18 @@ from app.generation.reference_quotes import validate_complete as validate_refere
 from app.generation.reviewed_table import ReviewedTable, assess_reviewed_table
 from app.generation.source_role_assembly import has_markers as has_assembly_markers
 from app.generation.source_role_assembly import prepare as prepare_source_assembly
+from app.retrieval.compound import KEY as COMPOUND_KEY
+from app.retrieval.compound import split_question
 from app.retrieval.cross_lingual import detect_query_language, glossary_terms_for_concepts
+from app.retrieval.plasticizer_context import KEY as PLASTICIZER_CONTEXT_KEY
+from app.retrieval.plasticizer_context import protected_ids as protected_plasticizer_ids
+from app.retrieval.requested_context import token_containment as _text_similarity
 from app.retrieval.search import SearchFilters, SearchResponse, SearchResult, make_snippet, search_chunks
 from app.retrieval.source_reference import reference
+from app.retrieval.table_explanation import KEY as TABLE_EXPLANATION_KEY
+from app.retrieval.table_explanation import certify as certify_table_explanation
+from app.retrieval.table_explanation import protected_ids as protected_explanation_ids
+from app.retrieval.table_explanation import restore as restore_table_explanation
 from app.retrieval.tac import merge as merge_tac_results
 from app.retrieval.tac import search_overlap
 from app.retrieval.tac import shortlist as tac_shortlist
@@ -208,6 +217,7 @@ def answer_question(
     evidence_replay: AnswerEvidenceReplay | None = None,
     temperature_role_check: bool = False,
     reviewed_table: ReviewedTable | None = None,
+    compound_measure: Callable[[list[Evidence]], dict[str, Any]] | None = None,
 ) -> AnswerResponse:
     normalized_question = question.strip()
     if not normalized_question:
@@ -221,10 +231,17 @@ def answer_question(
     active_answer_language = normalize_answer_language(answer_language)
     rewrite_options: dict[str, Any] = {}
     discovery_topic = ""
+    parts: tuple[str, ...] = ()
     general_rewrite = rewrite_plan is not None and active_method == "hybrid_cross_lingual" and reference(normalized_question) is None
     if rewrite_plan is not None:
         validate_rewrite(rewrite_plan, question_body(normalized_question))
-        rewrite_options["ranking_question"] = topical(rewrite_plan)
+        if (compound_measure is not None and evidence_replay is None and active_method == "hybrid_cross_lingual"
+                and reference(normalized_question) is not None and active_answer_style == "claims"):
+            parts = split_question(rewrite_plan["english_question"])
+        if parts:
+            rewrite_options.update(ranking_question=rewrite_plan["english_question"], compound_parts=parts)
+        else:
+            rewrite_options["ranking_question"] = topical(rewrite_plan)
         if general_rewrite and article_discovery.requested(normalized_question):
             discovery_topic = article_discovery.topic(rewrite_plan["english_question"], rewrite_plan.get("publication_subject"))
     pool_k = active_top_k
@@ -241,6 +258,17 @@ def answer_question(
         settings=settings,
         **rewrite_options,
     )
+    resolved_reference = retrieval.metadata.get("explicit_source_reference")
+    compound_active = bool(parts and isinstance(resolved_reference, dict) and COMPOUND_KEY in resolved_reference)
+    if compound_active:
+        active_top_k = pool_k = len(retrieval.results)
+    original_hits = retrieval.results
+    pair_meta = (retrieval.metadata.get(TABLE_EXPLANATION_KEY)
+                 if evidence_replay is None and getattr(settings, "rag_table_explanation_retention", False) else None)
+    protected = protected_explanation_ids(pair_meta)
+    plasticizer_ids = (protected_plasticizer_ids(retrieval.metadata.get(PLASTICIZER_CONTEXT_KEY))
+                       if evidence_replay is None else frozenset())
+    protected |= plasticizer_ids
     if evidence_replay is None and discovery_topic:
         article_ids, tac = tac_shortlist(
             session, settings.data_root, active_collection, search_filters, discovery_topic, article_k=pool_k,
@@ -259,16 +287,27 @@ def answer_question(
             retrieval = merge_tac_results(retrieval, scoped, active_top_k, tac)
         else:
             retrieval = replace(retrieval, metadata={**retrieval.metadata, "tac": tac})
+    if plasticizer_ids:
+        excerpts = {row.chunk_id: row for row in original_hits if row.chunk_id in plasticizer_ids}
+        retrieval = replace(retrieval, results=[excerpts.get(row.chunk_id, row) for row in retrieval.results])
+    if protected:
+        retrieval = replace(retrieval, results=restore_table_explanation(retrieval.results, original_hits, protected, limit=pool_k))
     evidence_selection = select_answer_evidence(
         normalized_question,
         evidence_replay.selection_input if evidence_replay is not None else retrieval.results,
         additional_queries=[*_cross_lingual_selection_queries(retrieval.metadata),
-                            *([topical(rewrite_plan)] if rewrite_plan is not None else [])],
+                            *([rewrite_options["ranking_question"]] if rewrite_plan is not None else [])],
     )
     context_results, context_metadata = complete_context(
         session, normalized_question, active_collection,
-        search_filters, evidence_selection.results,
+        search_filters, restore_table_explanation(evidence_selection.results, retrieval.results, protected, limit=pool_k),
     )
+    cast_context_metadata = None
+    if evidence_replay is None:
+        context_results, cast_protected, cast_context_metadata = cast_membrane_context.retain(
+            session, normalized_question, active_collection, search_filters, context_results, limit=active_top_k,
+        )
+        protected |= cast_protected
     selected_retrieval = SearchResponse(query=retrieval.query, results=context_results, metadata=retrieval.metadata)
     evidence = _evidence_from_response(selected_retrieval, use_full_text=True)
     display_evidence = _evidence_from_response(selected_retrieval)
@@ -278,7 +317,19 @@ def answer_question(
         display_evidence,
     )
     pre_dedup_evidence, pre_dedup_display = evidence, display_evidence
-    evidence, display_evidence, deduplication_metadata = _deduplicate_parallel_evidence(evidence, display_evidence)
+    evidence, display_evidence, deduplication_metadata = _deduplicate_parallel_evidence(evidence, display_evidence, protected=protected)
+    if compound_active and compound_measure is not None and evidence:
+        original_count = len(evidence)
+        expanded, visible = compound_context.restore(evidence, display_evidence, pre_dedup_evidence, pre_dedup_display)
+        measurement = compound_measure(expanded)
+        fallback = len(expanded) > len(evidence) and measurement["bytes"] > compound_context.LIMIT
+        if not fallback:
+            evidence, display_evidence = expanded, visible
+        deduplication_metadata[COMPOUND_KEY] = {
+            "expanded": measurement, "fallback": fallback,
+            "selected": compound_measure(evidence) if fallback else measurement,
+            "restored_ids": [e.chunk_id for e in evidence[original_count:]],
+        }
     if evidence_replay is not None:
         evidence, display_evidence = evidence_replay.project(evidence, display_evidence)
     raw_fact_sources = evidence
@@ -483,6 +534,11 @@ def answer_question(
                                 and not adequacy.required_concepts.missing and not adequacy.relation_requirements["missing"]):
             actual_adequate = True
             adequacy_metadata.update(adequate=True, reason=table_check["reason"])
+    pair_diagnostics = certify_table_explanation(pair_meta, evidence)
+    if cast_context_metadata is not None:
+        base_metadata[cast_membrane_context.KEY] = cast_context_metadata
+    if pair_diagnostics is not None:
+        base_metadata[TABLE_EXPLANATION_KEY] = pair_diagnostics
     if trace_observer is not None:
         if include_tac_overlap:
             base_metadata["tac_overlap"] = search_overlap(
@@ -565,12 +621,19 @@ def answer_question(
 
 
 def answer_response_to_dict(response: AnswerResponse) -> dict[str, Any]:
+    page_proof = response.metadata.get(TABLE_EXPLANATION_KEY)
+    verified_pages: dict[str, set[int]] = {}
+    if isinstance(page_proof, dict) and page_proof.get("status") == "verified":
+        for source in page_proof["verified_sources"].values():
+            verified_pages.setdefault(source["citation_id"], set()).add(source["page"])
     return {
         "query": response.query,
         "status": response.status,
         "answer": response.answer,
         "claims": [asdict(claim) for claim in response.claims],
-        "citations": [_citation_to_dict(citation) for citation in response.citations],
+        "citations": [_citation_to_dict(citation, page=next(iter(verified_pages[citation.citation_id]))
+                                        if len(verified_pages.get(citation.citation_id, ())) == 1 else None)
+                      for citation in response.citations],
         "retrieval_method": response.retrieval_method,
         "generation_provider": response.generation_provider,
         "generation_model": response.generation_model,
@@ -578,10 +641,10 @@ def answer_response_to_dict(response: AnswerResponse) -> dict[str, Any]:
     }
 
 
-def _citation_to_dict(citation: Evidence) -> dict[str, Any]:
+def _citation_to_dict(citation: Evidence, *, page: int | None = None) -> dict[str, Any]:
     payload = asdict(citation)
     payload["pdf_url"] = build_pdf_url(citation.article_id, "original")
-    payload["pdf_page_url"] = build_pdf_url(citation.article_id, "original", citation.page_start)
+    payload["pdf_page_url"] = build_pdf_url(citation.article_id, "original", page if page is not None else citation.page_start)
     payload["context_url"] = (
         f"/articles/{citation.article_id}/chunks/{citation.chunk_id}/context"
         "?before=1&after=1"
@@ -670,12 +733,16 @@ def _claim_article_key(claim: GeneratedClaim, evidence_by_id: dict[str, Evidence
 def _deduplicate_parallel_evidence(
     evidence: list[Evidence],
     display_evidence: list[Evidence],
+    *, protected: frozenset[str] = frozenset(),
 ) -> tuple[list[Evidence], list[Evidence], dict[str, object]]:
     kept_generation: list[Evidence] = []
     kept_display: list[Evidence] = []
     dropped: list[dict[str, object]] = []
     for generation_item, display_item in zip(evidence, display_evidence, strict=False):
-        duplicate_of = _find_duplicate_evidence_index(generation_item, kept_generation)
+        preserve = generation_item.chunk_id in protected and not any(
+            item.chunk_id == generation_item.chunk_id for item in kept_generation
+        )
+        duplicate_of = None if preserve else _find_duplicate_evidence_index(generation_item, kept_generation)
         if duplicate_of is None:
             kept_generation.append(generation_item)
             kept_display.append(display_item)
@@ -714,20 +781,6 @@ def _find_duplicate_evidence_index(item: Evidence, kept: list[Evidence]) -> int 
         if (same_article or same_title) and _text_similarity(item.text, candidate.text) >= 0.82:
             return index
     return None
-
-
-def _text_similarity(left: str, right: str) -> float:
-    left_tokens = _deduplication_tokens(left)
-    right_tokens = _deduplication_tokens(right)
-    if not left_tokens or not right_tokens:
-        return 0.0
-    overlap = len(left_tokens & right_tokens)
-    return overlap / min(len(left_tokens), len(right_tokens))
-
-
-def _deduplication_tokens(text: str) -> set[str]:
-    normalized = text.lower().translate(LIGATURES)
-    return {term for term in re.findall(r"[\w-]+", normalized, flags=re.UNICODE) if len(term.strip("-")) >= 4}
 
 
 def _augment_swelling_comparison_evidence(

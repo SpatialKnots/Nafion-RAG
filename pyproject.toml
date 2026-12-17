@@ -48,6 +48,7 @@ app = ["static/brand/*.png", "static/terms_review.js", "retrieval/cross_lingual_
        "resources/reviewed_conductivity_explanation_glyph_aliases_v01.json",
        "resources/reviewed_capacity_film_glyph_aliases_v01.json",
        "resources/reviewed_formulation_identity_glyph_aliases_v01.json",
+       "resources/reviewed_sasaki_table6_viscosity_v01.json",
        "terms/taxonomy_v01.json", "terms/taxonomy_v02.json", "terms/taxonomy_v03.json", "terms/taxonomy_v04.json"]
 
 [tool.ruff]
