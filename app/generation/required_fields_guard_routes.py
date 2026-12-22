@@ -33,7 +33,7 @@ def make_provider(settings: Settings) -> AnswerProvider:
         raise ValueError('Experimental required-fields delivery supports the configured GigaChat provider only')
     return RequirementGuidedAnswerProvider(credentials=settings.gigachat_credentials, scope=settings.gigachat_scope,
         model=settings.rag_model, max_tokens=settings.rag_gigachat_max_tokens, timeout_seconds=settings.rag_timeout_seconds,
-        ca_bundle_file=settings.gigachat_ca_bundle_file)
+        ca_bundle_file=settings.gigachat_ca_bundle_file, top_p=settings.rag_answer_top_p)
 
 
 @router.post('/answer/experimental/required-fields')

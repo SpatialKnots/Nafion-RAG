@@ -134,7 +134,7 @@ class ObservedAnswerProvider(RequirementGuidedAnswerProvider):
     include_timed_rows = True
 
     def __init__(self, settings: Settings, observation: ObservedTransport) -> None:
-        super().__init__(**provider_options(settings))
+        super().__init__(**provider_options(settings), top_p=settings.rag_answer_top_p)
         self.observation = observation
         self.verified_source_pages: dict[str, Any] | None = None
         self.compound_active = False

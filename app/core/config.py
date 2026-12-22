@@ -4,7 +4,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, model_validator
+from pydantic import Field, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -43,6 +43,7 @@ class Settings(BaseSettings):
     gigachat_scope: str = "GIGACHAT_API_PERS"
     gigachat_ca_bundle_file: str = ""
     rag_gigachat_max_tokens: int = Field(default=1200, ge=1)
+    rag_answer_top_p: float | None = Field(default=0.5, ge=0, le=1)
     rag_model: str = "GigaChat-2-Max"
     rag_timeout_seconds: int = Field(default=120, ge=1)
     enable_external_metadata_lookup: bool = False
@@ -78,6 +79,11 @@ class Settings(BaseSettings):
     text_quality_short_page_chars: int = Field(default=200, ge=1)
     text_quality_control_char_ratio: float = Field(default=0.02, ge=0.0, le=1.0)
     ocr_reprocess_allow_existing: bool = False
+
+    @field_validator("rag_answer_top_p", mode="before")
+    @classmethod
+    def blank_uses_provider_default(cls, value: object) -> object:
+        return None if isinstance(value, str) and not value.strip() else value
 
     @model_validator(mode="after")
     def validate_ingestion_timing(self) -> Settings:

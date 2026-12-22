@@ -88,6 +88,42 @@ class Transport:
         return Response(value if isinstance(value, bytes) else json.dumps(value).encode())
 
 
+@pytest.mark.parametrize(("value", "expected"), [
+    (None, 0.5), ("", None), ("0", 0.0), ("0.35", 0.35), ("1", 1.0),
+])
+def test_answer_sampling_configuration(monkeypatch, value, expected):
+    if value is None:
+        monkeypatch.delenv("RAG_ANSWER_TOP_P", raising=False)
+    else:
+        monkeypatch.setenv("RAG_ANSWER_TOP_P", value)
+    settings = Settings(_env_file=None, gigachat_credentials=KEY, rag_timeout_seconds=17)
+    transport = Transport(monkeypatch, [{"access_token": TOKEN}, envelope()])
+    build_answer_provider(settings).generate("How?", [evidence()])
+    raw = transport.requests[1].data
+    original = provider().prepare_request("How?", [evidence()], answer_style="claims", answer_language="auto")[0]
+    if expected is None:
+        assert raw == original
+    else:
+        assert json.loads(raw) == {**json.loads(original), "top_p": expected}
+
+
+@pytest.mark.parametrize("value", ["-0.1", "1.01", "nan", "0,5"])
+def test_invalid_answer_top_p(monkeypatch, value):
+    monkeypatch.setenv("RAG_ANSWER_TOP_P", value)
+    with pytest.raises(ValueError, match="rag_answer_top_p"):
+        Settings(_env_file=None)
+
+
+def test_top_p_counts_towards_answer_limit_before_oauth(monkeypatch):
+    client = provider(top_p=0.5)
+    transport = Transport(monkeypatch, [])
+    original = provider().prepare_request("X", [evidence()], answer_style="claims", answer_language="auto")[0]
+    question = "X" * (65536 - len(original) + 1)
+    with pytest.raises(GenerationOutputError, match="65536"):
+        client.generate(question, [evidence()])
+    assert not transport.requests
+
+
 def test_runtime_oauth_native_schema_and_result(monkeypatch):
     transport = Transport(monkeypatch, [{"access_token": TOKEN}, envelope()])
     result = provider().generate("How was conductivity measured?", [evidence()], answer_language="ru")
@@ -210,6 +246,7 @@ def test_answer_service_accepts_only_consistent_abstention_and_never_repairs_exp
         assert response.status == "insufficient_evidence"
         assert response.answer is None and response.claims == [] and response.citations == []
         assert response.generation_provider == "gigachat"
+        assert response.metadata["answer_top_p"] == settings.rag_answer_top_p
     else:
         with pytest.raises(GenerationOutputError, match="answerable and claims are inconsistent"):
             answer_question(object(), settings, "conductivity measured")

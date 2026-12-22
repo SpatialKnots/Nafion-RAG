@@ -62,6 +62,7 @@ class Session:
 
 @pytest.fixture
 def runtime(monkeypatch, tmp_path):
+    monkeypatch.delenv("RAG_ANSWER_TOP_P", raising=False)
     state = {"session": Session(), "posts": [], "searches": [], "english": ENGLISH, "body": BODY,
              "rewrite_error": None, "answer_error": None, "finish": "stop",
              "claim": "Плотность жидкости составляет1.2 г/см³ при25 C.", "answerable": True}
@@ -129,10 +130,24 @@ def test_http_runs_rewriting_source_pipeline_answer_and_guard(runtime):
     assert str(kwargs["filters"].library_source_id) == LIBRARY
     assert not kwargs["settings"].vector_index_cache_enabled
     native_request = data["transport"]["answer"][0]["request"]
+    assert native_request["top_p"] == data["answer"]["metadata"]["answer_top_p"] == 0.5
+    assert "temperature" not in native_request
+    assert "top_p" not in data["transport"]["rewriting"][0]["request"]
     assert "Question:\n" + QUESTION in native_request["messages"][1]["content"]
     assert "offline-private-token" not in response.text and "offline-placeholder" not in response.text
     assert state["session"].statements == ["SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY"]
     assert state["session"].rollbacks == 1
+
+
+def test_current_answer_can_use_provider_sampling(runtime, monkeypatch):
+    client, _ = runtime
+    monkeypatch.setattr(current_answer_routes.get_settings(), "rag_answer_top_p", None)
+    response = client.post("/answer/current", json={"question": QUESTION, "library_source_id": LIBRARY})
+    assert response.status_code == 200
+    data = response.json()
+    assert data["answer"]["metadata"]["answer_top_p"] is None
+    assert "top_p" not in data["transport"]["answer"][0]["request"]
+    assert "top_p" not in data["transport"]["rewriting"][0]["request"]
 
 
 def test_drying_observation_records_a_mismatch_without_changing_delivery(runtime, monkeypatch):

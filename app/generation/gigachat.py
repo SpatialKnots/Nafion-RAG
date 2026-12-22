@@ -21,6 +21,7 @@ from app.generation.answer_facts import selection_records as fact_selection_reco
 from app.generation.answer_fidelity import instruction as fidelity_instruction
 from app.generation.answer_fidelity import prepare as prepare_answer_fidelity
 from app.generation.answer_fidelity import validate as validate_answer_fidelity
+from app.generation.compound_context import LIMIT as REQUEST_BYTE_LIMIT
 from app.generation.lithiation_overview import allowed_claims, validate_claims
 from app.generation.presentation import PRESENTATION_INSTRUCTION
 from app.generation.providers import (
@@ -85,7 +86,7 @@ class _NoRedirect(HTTPRedirectHandler):
 
 class GigaChatAnswerProvider:
     def __init__(self, *, credentials: str, scope: str, model: str, timeout_seconds: int, max_tokens: int,
-                 ca_bundle_file: str = "") -> None:
+                 ca_bundle_file: str = "", top_p: float | None = None) -> None:
         if not credentials.strip() or any(char.isspace() for char in credentials.strip()):
             raise GenerationUnavailableError("GIGACHAT_CREDENTIALS must contain the GigaChat authorization key")
         if scope not in SCOPES:
@@ -99,6 +100,7 @@ class GigaChatAnswerProvider:
         self.model = model.strip()
         self.timeout_seconds = timeout_seconds
         self.max_tokens = max_tokens
+        self.top_p = top_p
         self.ca_bundle_file = ca_bundle_file
 
     def _post(self, url: str, body: bytes, authorization: str, *, oauth: bool = False) -> bytes:
@@ -218,6 +220,8 @@ class GigaChatAnswerProvider:
             validate_answer_fidelity([], fidelity)
         body, quotes, selections = self.prepare_request(
             question, evidence, answer_style=answer_style, answer_language=answer_language)
+        if len(body) > REQUEST_BYTE_LIMIT:
+            raise GenerationOutputError(f"Answer request exceeds {REQUEST_BYTE_LIMIT} bytes: {len(body)}")
         token = self.access_token()
         raw = self._post(CHAT_URL, body, "Bearer " + token)
         try:
@@ -260,6 +264,8 @@ class GigaChatAnswerProvider:
                     question, evidence, answer_style=answer_style, answer_language=answer_language)},
             ],
         }
+        if self.top_p is not None:
+            payload["top_p"] = self.top_p
         return json.dumps(payload, ensure_ascii=False, allow_nan=False).encode("utf-8"), quotes, bool(selections)
 
     def access_token(self) -> str:

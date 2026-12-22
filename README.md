@@ -177,8 +177,15 @@ GIGACHAT_CREDENTIALS=YOUR_AUTHORIZATION_KEY
 GIGACHAT_SCOPE=GIGACHAT_API_PERS
 RAG_MODEL=GigaChat-2-Max
 RAG_GIGACHAT_MAX_TOKENS=1200
+RAG_ANSWER_TOP_P=0.5
 RAG_TIMEOUT_SECONDS=120
 ```
+
+Для генерации ответов GigaChat [экспериментально принято `top_p=0.5`](docs/roadmap.md#top-p-для-ответов-gigachat-22-декабря-2026-года). Перевод, декомпозиция и температура остаются без изменений.
+
+- Если `RAG_ANSWER_TOP_P` отсутствует, приложение использует 0.5. Допустимы числа от 0 до 1 с десятичной точкой.
+- Чтобы вернуть настройки провайдера, укажите в `.env` пустое значение `RAG_ANSWER_TOP_P=` и перезапустите приложение.
+- В ответе `/answer/current` проверьте `transport.answer[0].request.top_p` и `answer.metadata.answer_top_p`. При выборе настроек провайдера поле в запросе отсутствует, а в метаданных записано `null`.
 
 Текущий `/answer/current` делает до одного запроса rewriting и одного запроса ответа: до двух модельных POST и двух OAuth-обменов на отправку формы. Ошибка rewriting останавливает путь; автоматических повторов нет. Исходный вопрос сохраняется для ответа, rewriting используется при поиске.
 

@@ -135,6 +135,7 @@ def build_answer_provider(settings: Settings) -> AnswerProvider:
             model=settings.rag_model,
             timeout_seconds=settings.rag_timeout_seconds,
             max_tokens=settings.rag_gigachat_max_tokens,
+            top_p=settings.rag_answer_top_p,
         )
     raise ValueError(f"Unsupported RAG provider: {settings.rag_provider}. Supported provider: gigachat")
 
@@ -566,6 +567,10 @@ def answer_question(
         answer_style=active_answer_style,
         answer_language=active_answer_language,
     )
+    # The required-fields guard wraps the configured answer provider.
+    native = getattr(active_provider, "provider", active_provider)
+    if generation_evidence and isinstance(native, GigaChatAnswerProvider):
+        base_metadata["answer_top_p"] = native.top_p
     if not evidence or not generated.answerable:
         return AnswerResponse(
             query=normalized_question,
